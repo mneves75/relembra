@@ -101,7 +101,5 @@ to the checkout that ran the release check.
 - **npm:** `dist-tags.beta` moves to `1.0.0-beta.13` when the owner approves stage
   `c50c2448-cbec-46b6-a7a0-eb9dc8236f80`.
 - **Waivers:** `SEC-18` to `2027-01-31`; `SEC-20` and `C9.3-K2` to `2027-02-28`.
-- **Follow-ups recorded in private security gate:** `K-35` (`mainCheckout` synchronous read on
-  non-regular `.git`/`commondir` files) and Windows canonical `.GIT` component casing in
-  `mainCheckout`; macOS inherited ACLs on `0600` stores and Windows pre-created existing store ACLs
-  remain `needs-validation`.
+- **Follow-ups recorded in private security gate:** `K-35`, fixed in 1.0.0-beta.14 (see its
+  CHANGELOG), and three more items: one follow-up and two marked `needs-validation`.

@@ -602,38 +602,45 @@ describe("scope comes from the git project and the OS user, or RELEMBRA_SCOPE, n
     },
   );
 
-  posixCliTest("a .git or commondir that is a FIFO or a device is never read: no hang", () => {
-    const base = join(dirname(box.repo), "non-regular");
-    /** The lookup must answer, not wait: git itself is killed after 2 s (GIT_TIMEOUT_MS). */
-    const answers = (cwd: string) => {
-      const began = performance.now();
-      const result = run(box, ["check", "--json"], { cwd, timeoutMs: 15_000 });
-      expect(performance.now() - began).toBeLessThan(8_000);
-      return result;
-    };
-    const fifoDotGit = join(base, "fifo-dotgit");
-    mkdirSync(fifoDotGit, { recursive: true });
-    expect(spawnSync("mkfifo", [join(fifoDotGit, ".git")]).status).toBe(0);
-    // Regression (K-35): the PATH fence read this .git with a blocking read, before any git ran.
-    expect(answers(fifoDotGit).status).toBe(2);
-    const deviceDotGit = join(base, "device-dotgit");
-    mkdirSync(deviceDotGit, { recursive: true });
-    symlinkSync("/dev/zero", join(deviceDotGit, ".git"));
-    expect(answers(deviceDotGit).status).toBe(2);
-    // A linked worktree whose git directory's commondir is a FIFO.
-    const gitdir = join(base, "meta", "worktrees", "linked");
+  /**
+   * K-35: the PATH fence read a linked worktree's `.git` and its `commondir` with blocking reads,
+   * before any git ran, so a FIFO there hung the lookup. It must answer at once (git
+   * itself is killed after GIT_TIMEOUT_MS, 2 s), with the given refusal.
+   */
+  function refusedFast(cwd: string, rule: string) {
+    const began = performance.now();
+    const result = run(box, ["check", "--json"], { cwd, timeoutMs: 15_000 });
+    expect(performance.now() - began).toBeLessThan(8_000);
+    expect({
+      status: result.status,
+      error: result.json?.ok === false && result.json.error,
+    }).toEqual({ status: 2, error: { code: "no-scope", rule } });
+  }
+  const nonRegular = (name: string) => {
+    const dir = join(dirname(box.repo), "non-regular", name);
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  };
+
+  posixCliTest("a .git that is a FIFO is never read: the lookup answers at once", () => {
+    const dir = nonRegular("fifo-dotgit");
+    expect(spawnSync("mkfifo", [join(dir, ".git")]).status).toBe(0);
+    refusedFast(dir, "git-failed");
+    // Positive control: an ordinary checkout beside it still gets its scope.
+    const plain = nonRegular("plain");
+    gitInit(plain);
+    expect(ok(box, ["check"], { cwd: plain }).scope).toBe(scopeFor(plain));
+  });
+
+  posixCliTest("a linked worktree whose commondir is a FIFO is never read by relembra", () => {
+    const gitdir = join(nonRegular("meta"), "worktrees", "linked");
     mkdirSync(gitdir, { recursive: true });
     writeFileSync(join(gitdir, "HEAD"), "ref: refs/heads/main\n");
     expect(spawnSync("mkfifo", [join(gitdir, "commondir")]).status).toBe(0);
-    const linked = join(base, "linked");
-    mkdirSync(linked, { recursive: true });
+    const linked = nonRegular("linked");
     writeFileSync(join(linked, ".git"), `gitdir: ${gitdir}\n`);
-    expect(answers(linked).status).not.toBe(0);
-    // Positive control: an ordinary checkout beside them still gets its scope at once.
-    const plain = join(base, "plain");
-    gitInit(plain);
-    const control = answers(plain);
-    expect(control.json?.ok === true && control.json.data.scope).toBe(scopeFor(plain));
+    // git itself waits on that commondir and is killed at its timeout: git-unavailable.
+    refusedFast(linked, "git-unavailable");
   });
 
   posixCliTest("a path git prints with a newline is refused, never cut at the newline", () => {

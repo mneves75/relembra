@@ -76,6 +76,9 @@ seeded in-process property cannot supply:
   binary.
 - The private `inside()` fence in the host git lookup. It is reachable only through the CLI and a git
   checkout.
+- The host git lookup reading a `.git` or `commondir` that is a FIFO (K-35, beta.14). It needs a
+  FIFO and the binary: `test/cli/scope.test.ts` has one test for each, both checked to hang on the
+  unfixed source and pass on the fix.
 - Guard linear time. Input is capped at 280 bytes, so a timing property would measure noise.
 - Release, deploy, CI and eval tooling (sealed sets, manifests, benchmark queries). These are scripts,
   not library invariants.

@@ -20,9 +20,9 @@ The export format, the SQLite and Postgres schemas, and the CLI exit codes are u
   `data` is `null`), where it used to print the wake.
 - CLI scope: the `.git` file of a linked worktree or submodule, and its `commondir`, are read only
   when they are regular files, through an open that never waits and is checked on the open
-  descriptor. A FIFO or a device there used to block every command run below that folder, the
-  session-start hook included, before git's 2 s timeout could apply (K-35, from the beta.13
-  review); it is now passed over, as an unreadable file was.
+  descriptor. A FIFO there used to block every command run below that folder, the session-start
+  hook included, before git's 2 s timeout could apply (K-35, from the beta.13 review); a FIFO or a
+  device is now passed over, as an unreadable file was.
 - Release: the `ci` push to `main` signs SLSA build provenance for every CLI binary it builds (a
   separate `attest` job with `actions/attest`), and `scripts/deploy.sh hmo` refuses a Linux or
   Windows binary whose `gh attestation verify` fails for this repository's `ci.yml`, the release
