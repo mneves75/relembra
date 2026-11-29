@@ -30,7 +30,8 @@ The export format, the SQLite and Postgres schemas, and the CLI exit codes are u
 - CLI scope: asks git for the origin first (`remote get-url origin`) and runs
   `rev-parse --git-common-dir` only when the key or name needs it (no origin, or an origin with no
   last segment) or to classify a failure, so a session start in a repository with
-  an origin runs one git instead of two. Keys, names and error codes are unchanged; a repository
+  an origin runs one git instead of two. With no `.git` above the folder, `rev-parse` goes first,
+  so a session start outside any repository still runs one git. Keys, names and error codes are unchanged; a repository
   whose path git prints with a control character is now refused only when that path is used, not
   when the origin alone keys the scope. Measured `relembra hook` wall time at heavy load: min
   145→113 ms with Homebrew git, 353→238 ms with `/usr/bin/git` first on PATH.
