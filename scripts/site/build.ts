@@ -51,7 +51,10 @@ export async function buildSiteScript(): Promise<string> {
     "/* relembra (MIT), minified from site/assets/site.js by scripts/site/build.ts. Do not edit. */\n";
   // Bun 1.4.4 drops the IIFE's "use strict" when minifying and 1.4.6 keeps it, so the directive is
   // stated once, first in the file: the same bytes, and a strict script, on every Bun.
-  const code = (await only(result, "the page script")).replace(/^\(\(\)=>\{"use strict";/, "(()=>{");
+  const code = (await only(result, "the page script")).replace(
+    /^\(\(\)=>\{"use strict";/,
+    "(()=>{",
+  );
   if (!code.startsWith("(()=>{")) throw new Error("site/assets/site.js must stay one arrow IIFE");
   return `${header}"use strict";${code}`;
 }
