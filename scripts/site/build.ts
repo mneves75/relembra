@@ -1,13 +1,24 @@
 /**
- * Builds site/assets/relembra.js: the library and its in-memory store as one classic script (an
- * IIFE, so the page also works opened from the file system), with `node:crypto` and `node:util`
- * replaced by the stand-ins beside this file. Run with `bun run build:site`; test/site.test.ts
- * fails while the committed file differs from a fresh build.
+ * Builds the landing page's two scripts, each a classic script (so the page also works opened from
+ * the file system):
+ * - site/assets/relembra.js: the library and its in-memory store as one IIFE, with `node:crypto`
+ *   and `node:util` replaced by the stand-ins beside this file;
+ * - site/assets/site.min.js: site/assets/site.js, the page's own script, minified.
+ * Run with `bun run build:site`; test/site.test.ts fails while a committed file differs from a
+ * fresh build.
  */
 import { fileURLToPath } from "node:url";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
-const target = fileURLToPath(new URL("../../site/assets/relembra.js", import.meta.url));
+const assets = fileURLToPath(new URL("../../site/assets/", import.meta.url));
+
+async function only(result: Bun.BuildOutput, what: string): Promise<string> {
+  const [output] = result.outputs;
+  if (!result.success || output === undefined) {
+    throw new AggregateError(result.logs, `${what} did not build`);
+  }
+  return output.text();
+}
 
 export async function buildSiteBundle(): Promise<string> {
   const result = await Bun.build({
@@ -25,16 +36,29 @@ export async function buildSiteBundle(): Promise<string> {
       },
     ],
   });
-  const [output] = result.outputs;
-  if (!result.success || output === undefined) {
-    throw new AggregateError(result.logs, "the site bundle did not build");
-  }
   const header = "/* relembra (MIT), bundled from src/ by scripts/site/build.ts. Do not edit. */\n";
-  return header + (await output.text());
+  return header + (await only(result, "the site bundle"));
+}
+
+/** site.js is already one IIFE with no imports, so minifying it changes its bytes, not its code. */
+export async function buildSiteScript(): Promise<string> {
+  const result = await Bun.build({
+    entrypoints: [`${assets}site.js`],
+    target: "browser",
+    minify: true,
+  });
+  const header =
+    "/* relembra (MIT), minified from site/assets/site.js by scripts/site/build.ts. Do not edit. */\n";
+  return header + (await only(result, "the page script"));
 }
 
 if (import.meta.main) {
-  const bundle = await buildSiteBundle();
-  await Bun.write(target, bundle);
-  console.log(`site/assets/relembra.js: ${bundle.length} bytes`);
+  for (const [name, build] of [
+    ["relembra.js", buildSiteBundle],
+    ["site.min.js", buildSiteScript],
+  ] as const) {
+    const text = await build();
+    await Bun.write(`${assets}${name}`, text);
+    console.log(`site/assets/${name}: ${text.length} bytes`);
+  }
 }

@@ -11,7 +11,8 @@
  *   Security Policy or the GitHub Pages subpath;
  * - an in-page link points at an id that does not exist;
  * - an inline script is not covered by the CSP hash, so the browser blocks it;
- * - a personal project or a private name reaches the public page.
+ * - a personal project or a private name reaches the public page;
+ * - site/assets/site.min.js is stale, or the first visit outgrows its byte budget.
  */
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -19,7 +20,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { runInNewContext } from "node:vm";
-import { buildSiteBundle } from "../scripts/site/build.js";
+import { buildSiteBundle, buildSiteScript } from "../scripts/site/build.js";
 import { createHash as siteCreateHash } from "../scripts/site/crypto.js";
 import { isDeepStrictEqual as siteDeepEqual } from "../scripts/site/util.js";
 
@@ -116,6 +117,18 @@ describe("site: the browser bundle", () => {
     expect(bundle).not.toMatch(/\bnode:[a-z]/);
     expect(bundle).not.toMatch(/^\s*(import|export)\b/m);
     expect(bundle).not.toMatch(/\brequire\(/);
+  });
+
+  test("site/assets/site.min.js is a fresh minified build of site.js (run `bun run build:site`)", async () => {
+    const committed = readFileSync(join(site, "assets", "site.min.js"), "utf8");
+    const fresh = await buildSiteScript();
+    expect(committed === fresh).toBe(true);
+    // the page loads the minified script, never the source beside it
+    expect(html).toContain('<script defer src="assets/site.min.js"></script>');
+    expect(html).not.toContain('src="assets/site.js"');
+    // still one classic script: an IIFE in strict mode, no module syntax
+    expect(fresh).toMatch(/^\/\*[^\n]*\*\/\n\(\(\)=>\{"use strict";/);
+    expect(fresh).not.toMatch(/(^|[;}])\s*(import|export)\b/m);
   });
 
   test("runs the library with browser globals only", async () => {
@@ -630,5 +643,58 @@ describe("site: the page", () => {
     // Positive control: the "how it works" section this rule guards.
     expect(page).toContain('id="como"');
     expect(page.match(/[^<>]{0,40}feynman[^<>]{0,40}/gi)).toBeNull();
+  });
+});
+
+describe("site: first-load bytes", () => {
+  // What a first visit fetches from site/ before any interaction: the page, its stylesheet, its
+  // scripts, the preloaded fonts and the icon (the video poster comes from gh-pages). GitHub Pages
+  // sends text gzipped and woff2 as it is. Measured at 124,300; the budget allows about 5% more.
+  const BUDGET = 130_500;
+
+  async function firstLoad(read: (path: string) => Uint8Array<ArrayBuffer>) {
+    const page = new TextDecoder().decode(read("index.html"));
+    const loads = (await elements(page)).flatMap((el) => {
+      const rel = el.attrs.get("rel") ?? "";
+      if (el.tag === "script") return el.attrs.get("src") ?? [];
+      if (el.tag === "link" && /^(stylesheet|preload|icon)$/.test(rel))
+        return el.attrs.get("href") ?? [];
+      return [];
+    });
+    const sizes = new Map<string, number>();
+    for (const path of ["index.html", ...new Set(loads)]) {
+      const bytes = read(path);
+      sizes.set(
+        path,
+        path.endsWith(".woff2") ? bytes.length : Bun.gzipSync(bytes, { level: 9 }).length,
+      );
+    }
+    return { sizes, total: [...sizes.values()].reduce((a, b) => a + b, 0) };
+  }
+  const fromSite = (path: string) => new Uint8Array(readFileSync(join(site, path)));
+
+  test("the page, its stylesheet, scripts, preloaded fonts and icon stay within the budget", async () => {
+    const { sizes, total } = await firstLoad(fromSite);
+    // positive control: the scan finds every first-load asset, and no latin-ext face
+    expect([...sizes.keys()].sort()).toEqual([
+      "assets/favicon.svg",
+      "assets/fonts/instrument-sans-latin.woff2",
+      "assets/fonts/martian-mono-latin.woff2",
+      "assets/relembra.js",
+      "assets/site.css",
+      "assets/site.min.js",
+      "index.html",
+    ]);
+    expect(total).toBeLessThanOrEqual(BUDGET);
+  });
+
+  test("positive control: 8 KB more of incompressible script breaks the budget", async () => {
+    const noise = crypto.getRandomValues(new Uint8Array(8192));
+    const { total } = await firstLoad((path) =>
+      path === "assets/site.min.js"
+        ? new Uint8Array([...fromSite(path), ...noise])
+        : fromSite(path),
+    );
+    expect(total).toBeGreaterThan(BUDGET);
   });
 });

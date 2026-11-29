@@ -354,8 +354,9 @@ scripts/check-release.sh # the gate, then the strict latency benchmark on the sa
 ```
 
 The landing page is `site/`: static files, no build step besides `bun run build:site`, which bundles
-the library into `site/assets/relembra.js` so the page's demos run the real code in the browser
-(`test/site.test.ts` fails while that file is stale). Preview it with
+the library into `site/assets/relembra.js` so the page's demos run the real code in the browser,
+and minifies the page's own script, `site/assets/site.js`, into `site/assets/site.min.js`, the one
+the page loads (`test/site.test.ts` fails while either output is stale). Preview it with
 `python3 -m http.server --directory site`, or open `site/index.html` directly.
 The `pages` workflow (`gh workflow run pages.yml --ref main`) publishes it to GitHub Pages with
 OIDC, no stored token: `scripts/site/assemble.sh <new directory>` builds what ships from the
