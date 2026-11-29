@@ -118,13 +118,33 @@ describe.skipIf(NO_RELEASE_TOOLING)("scripts/deploy.sh hmo", () => {
     for (const name of names) {
       expect(plan.assets[name as string]).toBe(sha256(readFileSync(join(dir, name as string))));
     }
+    // Each hosted binary's provenance must name this repository's ci.yml, this commit and main.
+    const verify = (artifact: string, file: string) =>
+      `attestation verify ${join(dir, "dl", `relembra-cli-${artifact}`, file)} --repo mneves75/relembra ` +
+      `--signer-workflow mneves75/relembra/.github/workflows/ci.yml --source-digest ${f.commit} ` +
+      "--source-ref refs/heads/main --deny-self-hosted-runners";
     expect(ghCalls(f)).toEqual([
       `run view ${RUN} --json ${RUN_FIELDS}`,
       `run download ${RUN} --dir ${join(dir, "dl")} --pattern relembra-cli-*`,
+      verify("linux-x64", "relembra"),
+      verify("linux-aarch64", "relembra"),
+      verify("windows-x64", "relembra.exe"),
+      verify("windows-aarch64", "relembra.exe"),
     ]);
     // The checkout and the remote are untouched: hmo writes nothing outside .scratch/deploy.
     expect(git(f.repo, "status", "--short")).toBe("");
     expect(git(f.repo, "ls-remote", "--tags", "origin")).toBe("");
+  });
+
+  test("refuses a hosted binary whose build provenance does not verify, and keeps no plan", () => {
+    const f = fixture();
+    writeFileSync(join(f.fixtures, "fail-attestation"), "");
+    const run = hmo(f);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain(
+      "relembra-cli-linux-x64: relembra has no build provenance from ci.yml at",
+    );
+    expect(existsSync(planDir(f))).toBe(false);
   });
 
   test("accepts a release commit whose inputs equal the gated candidate's (a squash)", () => {

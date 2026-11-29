@@ -232,6 +232,17 @@ sh install.sh relembra-linux-x64 SHA256SUMS  # verifies the checksum, installs t
 On Windows, check the hash with `Get-FileHash` and copy the binary onto `PATH` as
 `relembra.exe`; the session hook needs Git Bash ([docs/CLI.md](docs/CLI.md#windows)).
 
+`SHA256SUMS` comes from the same release, so it proves the download is intact, not who built it.
+From 1.0.0-beta.14 the Linux and Windows binaries also carry signed build provenance from the CI
+run that built them; check one with the GitHub CLI before installing it:
+
+```sh
+gh attestation verify relembra-linux-x64 --repo mneves75/relembra
+```
+
+The macOS binary is built and tested on the release machine (`--aot` cannot cross-compile), so it
+has a checksum and no attestation.
+
 Before replacing an installed executable, retain a backup and its hash. Verify installed bytes
 against the release checksum and export metadata from a disposable store
 (`relembra: "1.0.0-beta.13"`); `relembra --version` prints the version the binary was built as. The [release procedure](docs/RELEASE.md) covers isolated checks and

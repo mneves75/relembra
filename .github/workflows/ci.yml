@@ -82,6 +82,33 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # Signed SLSA build provenance for every binary `cli` built, on the push to main only: the
+  # release takes its Linux and Windows binaries from that run (docs/RELEASE.md), and
+  # `gh attestation verify <file> --repo <owner>/relembra` checks one against this workflow and
+  # commit. A separate job, so the build job and pull requests never hold these write permissions;
+  # scripts/deploy.sh requires every job of the run green, this one included.
+  attest:
+    name: attest cli binaries
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: cli
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # Sigstore signing certificate
+      attestations: write # store the attestation
+      artifact-metadata: write # the artifact storage record (actions/attest README)
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: relembra-cli-*
+          path: ${{ runner.temp }}/cli
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/cli/*/relembra
+            ${{ runner.temp }}/cli/*/relembra.exe
+
   # Every test on stable Bun: the library, the CLI suite against the AOT binary from `cli`
   # (RELEMBRA_BINARY; with CI set, a missing binary fails the suite), and on Linux the Postgres
   # conformance suite against a Postgres 17 service, the image scripts/with-postgres.sh uses.
