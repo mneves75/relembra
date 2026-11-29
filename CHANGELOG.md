@@ -5,6 +5,14 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Security
+
+- CLI hook: `relembra hook` records each wake it prints as an exposure under the carrier
+  `hook:session-start` (kind `hook`) before printing it, so a later redaction lists the
+  session-start hook as a pending carrier in `relembra check`. It used to record nothing, so
+  `check` reported no pending erasure while every session since held the text (audit
+  RLM-2026-11-01). A session start writes only when its wake carries a memory not yet recorded.
+
 ### Changed
 
 - CLI scope: asks git for the origin first (`remote get-url origin`) and runs

@@ -479,8 +479,9 @@ id or carrier id, which may belong to other scopes. The text adds `erasure pendi
 redactions, <m> carriers not acknowledged by a host` when `carriers` is not 0. The CLI has no
 erasure hook, so what `relembra mcp` recorded stays pending until a library host opens the same
 store and runs `Relembra.deliverErasures`; a carrier is `unsupported` only when such a hook says
-so. Plain `wake`, `brief` and `find` record no carrier: the CLI prints them, and what a person or
-script does with the output is outside erasure delivery.
+so. `relembra hook` records under one carrier, `hook:session-start` (see
+[`hook`](#relembra-hook)). Plain `wake`, `brief` and `find` record no carrier: the CLI prints them,
+and what a person or script does with the output is outside erasure delivery.
 
 ### `relembra hook`
 
@@ -503,6 +504,12 @@ Prints the wake for a session-start hook, in the output format both harnesses do
   (<https://developers.openai.com/codex/hooks>, which redirects to
   <https://learn.chatgpt.com/docs/hooks>, read 2026-10-31).
 - The harness's JSON on stdin is never read.
+- **Exposure.** What it prints goes into an agent session, so the wake is recorded
+  (Store.recordExposure) before it is printed, under one carrier for every session it starts: id
+  `hook:session-start`, kind `hook`. The CLI cannot name the session, so a later redaction lists
+  that one carrier as pending (`relembra check`), and it stays pending until a library host
+  answers for it. Once every memory a wake carries is recorded, a session start writes nothing; a
+  recording that fails prints nothing, as any other error does.
 - It fails open, unconditionally: with no scope or no store yet, and on any error (a usage error,
   a bad `RELEMBRA_SCOPE` or `RELEMBRA_GLOBAL_SCOPE`, `unsafe-runtime-env`, git missing, a
   corrupt, locked, loose or newer store), it prints nothing on stdout and exits 0, so a session

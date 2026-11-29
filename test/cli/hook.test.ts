@@ -178,3 +178,33 @@ describe("the session-start hook fails open: whatever goes wrong, exit 0 and no 
     );
   });
 });
+
+describe("erasure: what a session-start hook put in a session is recorded under the hook's carrier", () => {
+  cliTest(
+    "a redaction after a hook lists the hook as a pending carrier; repeated hooks record once",
+    () => {
+      box = sandbox();
+      ok(box, ["init"]);
+      const id = ok(box, ["note", "The lantern is in the shed."]).memory.id as string;
+      // Positive control: a hook that carried nothing yet leaves nothing pending.
+      expect(ok(box, ["check"]).erasurePending).toEqual({ work: 0, carriers: 0 });
+
+      for (let i = 0; i < 3; i++) {
+        const result = run(box, ["hook"]);
+        expect(result.status).toBe(0);
+        expect(result.stdout).toContain("lantern");
+      }
+      const db = new DatabaseSync(box.store);
+      try {
+        // One stable carrier: three session starts, one row per memory.
+        expect(db.prepare("SELECT carrier_id, carrier_kind FROM exposures").all()).toEqual([
+          { carrier_id: "hook:session-start", carrier_kind: "hook" },
+        ]);
+      } finally {
+        db.close();
+      }
+      ok(box, ["redact", id]);
+      expect(ok(box, ["check"]).erasurePending).toEqual({ work: 1, carriers: 1 });
+    },
+  );
+});

@@ -335,6 +335,9 @@ function wakeBudget(context: Context): number | undefined {
   return number;
 }
 
+/** Every session started through `relembra hook` (docs/CLI.md, relembra hook, Exposure). */
+const HOOK_CARRIER = { id: "hook:session-start", kind: "hook" } as const;
+
 function hookOutput(text: string): HookOutput {
   return { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: text } };
 }
@@ -542,11 +545,13 @@ async function runStoreCommand(
     }
     case "hook": {
       const budgetBytes = wakeBudget(context);
-      const rendering = await composeWake(
-        relembra,
-        scopes,
-        budgetBytes === undefined ? {} : { budgetBytes },
-      );
+      // The harness puts the wake in a session the CLI cannot name, so every session start shares
+      // one carrier: a redaction names it pending, and once every memory a wake carries has been
+      // recorded, a session start writes nothing (docs/CLI.md, relembra hook).
+      const rendering = await composeWake(relembra, scopes, {
+        carrier: HOOK_CARRIER,
+        ...(budgetBytes === undefined ? {} : { budgetBytes }),
+      });
       const output = hookOutput(rendering.text);
       return { data: output, text: JSON.stringify(output) };
     }
