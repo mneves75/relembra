@@ -444,6 +444,33 @@ describe("scope comes from the git project and the OS user, or RELEMBRA_SCOPE, n
     },
   );
 
+  posixCliTest("an origin naming its repository costs one git, with the same scope", () => {
+    const base = join(dirname(box.repo), "git-count");
+    const withOrigin = join(base, "with-origin");
+    const noOrigin = join(base, "no-origin");
+    gitInit(withOrigin);
+    git(withOrigin, "remote", "add", "origin", "https://example.invalid/team/counted.git");
+    gitInit(noOrigin);
+    const realGit = Bun.which("git") as string;
+    const bin = join(box.home, "counting-git");
+    const log = join(box.home, "git-calls");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "git"), `#!/bin/sh\necho "$*" >> '${log}'\nexec '${realGit}' "$@"\n`);
+    chmodSync(join(bin, "git"), 0o755);
+    const calls = (cwd: string) => {
+      rmSync(log, { force: true });
+      const { scope } = ok(box, ["check"], { cwd, env: { PATH: `${bin}:/usr/bin:/bin` } });
+      return { scope, git: readFileSync(log, "utf8").trim().split("\n").length };
+    };
+    // Regression: every session start asked rev-parse before the origin, two gits instead of one.
+    expect(calls(withOrigin)).toEqual({
+      scope: `${USER}/counted-${hash16("origin:example.invalid/team/counted")}`,
+      git: 1,
+    });
+    // Positive control: without an origin the git directory is still asked for, and keys it.
+    expect(calls(noOrigin)).toEqual({ scope: scopeFor(noOrigin), git: 2 });
+  });
+
   posixCliTest("a git in any enclosing checkout, or a worktree's main one, never runs", () => {
     const base = join(dirname(box.repo), "enclosing");
     const main = join(base, "main");

@@ -220,19 +220,6 @@ function runGit(
 }
 
 /**
- * The project key and the name shown beside its hash, from questions to git:
- * `rev-parse --git-common-dir` for the repository (every worktree, and a bare repository, has
- * one) and `remote get-url origin` for its effective origin URL. With an origin the key is
- * `origin:` and the normalized URL, named by its last segment, so every clone shares a scope
- * however its folder is moved or renamed. Otherwise it is `gitdir:` and the real path of the
- * common git directory, named by that repository's folder. A local origin costs a third
- * question, `rev-parse --show-toplevel`, for the folder git resolves it against.
- *
- * `remote get-url` rather than `ls-remote --get-url`: both apply insteadOf, but with no origin
- * `ls-remote --get-url origin` prints "origin" and exits 0, which reads like a relative remote;
- * `remote get-url` exits 2 (git 2.30 and later).
- */
-/**
  * What git would find walking up from `startDir`: a folder holding `.git` (`"dotgit"`), or first a
  * folder laid out as a git directory itself (`"bare"`). A git directory inside a `.git` folder
  * (the folder itself, its worktrees and modules) counts as `"dotgit"`. A bare layout is anything
@@ -321,6 +308,22 @@ function mainCheckout(dir: string): string | undefined {
   }
 }
 
+/**
+ * The project key and the name shown beside its hash, from questions to git:
+ * `remote get-url` for the effective origin URL and `rev-parse --git-common-dir` for the
+ * repository (every worktree, and a bare repository, has one). With an origin the key is
+ * `origin:` and the normalized URL, named by its last segment, so every clone shares a scope
+ * however its folder is moved or renamed. Otherwise it is `gitdir:` and the real path of the
+ * common git directory, named by that repository's folder. The origin is asked first: with one
+ * that names its repository, the key needs nothing else, so a session start runs one git, not
+ * two. Any other answer (no origin, a failure, not a repository) asks for the git directory,
+ * which classifies it as before. A local origin costs another question, `rev-parse
+ * --show-toplevel`, for the folder git resolves it against.
+ *
+ * `remote get-url` rather than `ls-remote --get-url`: both apply insteadOf, but with no origin
+ * `ls-remote --get-url origin` prints "origin" and exits 0, which reads like a relative remote;
+ * `remote get-url` exits 2 (git 2.30 and later).
+ */
 function gitProject(env: CliEnv, cwd: string): { key: string; name: string } | undefined {
   const marker = repoMarker(safeRealpath(cwd));
   if (marker === "bare") {
@@ -331,48 +334,69 @@ function gitProject(env: CliEnv, cwd: string): { key: string; name: string } | u
     );
   }
   const git = hostGit(env, cwd);
-  const common = runGit(git, env, [
-    "-C",
-    cwd,
-    "rev-parse",
-    "--path-format=absolute",
-    "--git-common-dir",
-  ]);
-  if (common.status !== 0) {
-    if (/not a git repository \(or any /i.test(common.stderr) && marker === undefined) {
-      return undefined;
+  // The real path of the common git directory, asked once and only when needed; undefined
+  // outside a repository.
+  let common: { dir: string } | undefined;
+  const commonDir = (): string | undefined => {
+    if (common !== undefined) return common.dir;
+    const answer = runGit(git, env, [
+      "-C",
+      cwd,
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-common-dir",
+    ]);
+    if (answer.status !== 0) {
+      if (/not a git repository \(or any /i.test(answer.stderr) && marker === undefined) {
+        return undefined;
+      }
+      throw new CliError(
+        "no-scope",
+        "no scope: git failed to inspect the repository; set RELEMBRA_SCOPE",
+        "git-failed",
+      );
     }
+    if (answer.stdout === "") {
+      throw new CliError(
+        "no-scope",
+        "no scope: git returned an empty repository path; set RELEMBRA_SCOPE",
+        "git-failed",
+      );
+    }
+    common = { dir: safeRealpath(answer.stdout) };
+    return common.dir;
+  };
+  // Git answered the origin, so this is a repository: a missing git directory is git failing.
+  const knownDir = (): string => {
+    const dir = commonDir();
+    if (dir !== undefined) return dir;
     throw new CliError(
       "no-scope",
       "no scope: git failed to inspect the repository; set RELEMBRA_SCOPE",
       "git-failed",
     );
-  }
-  if (common.stdout === "") {
-    throw new CliError(
-      "no-scope",
-      "no scope: git returned an empty repository path; set RELEMBRA_SCOPE",
-      "git-failed",
-    );
-  }
-  const commonDir = safeRealpath(common.stdout);
+  };
   // The repository's folder, for its name: the one holding .git, or the git directory itself
   // (bare, or a separate git dir).
-  const repoDir = basename(commonDir) === ".git" ? dirname(commonDir) : commonDir;
-  const repoName = basename(repoDir).replace(/\.git$/, "") || basename(repoDir);
+  const repoName = (dir: string) => {
+    const repoDir = basename(dir) === ".git" ? dirname(dir) : dir;
+    return basename(repoDir).replace(/\.git$/, "") || basename(repoDir);
+  };
   const origin = runGit(git, env, ["-C", cwd, "remote", "get-url", "origin"]);
-  if (origin.status === 2) return { key: `gitdir:${commonDir}`, name: repoName };
   if (origin.status !== 0 || origin.stdout === "") {
+    const dir = commonDir();
+    if (dir === undefined) return undefined;
+    if (origin.status === 2) return { key: `gitdir:${dir}`, name: repoName(dir) };
     throw new CliError("no-scope", "no scope: git could not read the origin remote", "git-failed");
   }
   // Git resolves a relative remote from the working tree's top (the git directory when bare).
   const base = () => {
     const top = runGit(git, env, ["-C", cwd, "rev-parse", "--show-toplevel"]);
-    return top.status === 0 && top.stdout !== "" ? safeRealpath(top.stdout) : commonDir;
+    return top.status === 0 && top.stdout !== "" ? safeRealpath(top.stdout) : knownDir();
   };
   const normalized = normalizeRemote(origin.stdout, base);
   const last = normalized.slice(normalized.lastIndexOf("/") + 1).replace(/\.git$/, "");
-  return { key: `origin:${normalized}`, name: last || repoName };
+  return { key: `origin:${normalized}`, name: last || repoName(knownDir()) };
 }
 
 /** Ports git uses when a URL names none: a URL naming its scheme's default is the same URL. */
