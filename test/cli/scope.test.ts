@@ -617,6 +617,14 @@ describe("scope comes from the git project and the OS user, or RELEMBRA_SCOPE, n
     const spaced = join(base, "with space ");
     gitInit(spaced);
     expect(ok(box, ["check"], { cwd: spaced }).scope).toBe(scopeFor(spaced));
+    // With an origin, the origin alone keys the scope (the path is never asked for): both
+    // checkouts are its project, and the scope holds no control character.
+    for (const repo of [one, two])
+      git(repo, "remote", "add", "origin", "https://example.invalid/team/nl.git");
+    const keyed = [one, two].map((repo) => ok(box, ["check"], { cwd: repo }).scope);
+    expect(keyed[0]).toBe(keyed[1]);
+    expect(keyed[0]).toBe(`${USER}/nl-${hash16("origin:example.invalid/team/nl")}`);
+    expect(keyed[0]).not.toMatch(/\p{Cc}/u);
   });
 
   cliTest("a relative origin resolves against the working tree, as git resolves it", () => {
