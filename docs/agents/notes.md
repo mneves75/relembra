@@ -5,6 +5,44 @@ Dated entries, newest first. Keep out secrets, local paths, private names and se
 the repository is public. Code and procedure live in their own files; this file holds only what
 those files cannot say: the mistake, the dead end, the thing that turned out to matter.
 
+## 2026-11-29: hosted CI timing
+
+Source: `gh run view <id> --json jobs` step times over eight runs (26 to 29 November) and the
+per-test times in the Windows job logs. Wall time is about 7 min. The critical path is
+`cli binary (windows-11-arm)` (83-98 s), then `bun (windows-11-arm)` (305-344 s), whose
+`test:all` step is 257-266 s.
+
+- **Windows is throughput-bound:** on windows-11-arm the parallel lane holds about 904 s of test
+  time on four workers and takes 265 s, so cutting work helps there and reordering files does
+  not. Most of that time is PowerShell: each new SQLite store spawns it twice
+  (`readWindowsChain`, then `createStoreUnderLock`), about 1.5 s each under load, while the same
+  files take milliseconds on Linux. It cannot drop to one spawn per process while
+  `openSqliteStore` is synchronous. Running it once per store means moving `chainRefusal` into
+  the PowerShell program, which is a security change in its own right.
+- **The Windows failures on main (45857160179, 45899125451) were load, not code:** the same
+  tests failed both times. The optmem "redacted record ... sqlite store" test (three stores, about
+  10 s normally) hit the 20 s default, a CLI `beforeAll` `init` was killed at the same limit
+  (`status null`), and round-trip seed 1000 (11 s normally) hit its own 30 s. Those runners were
+  1.1-1.4x slower overall, and their store-making tests 2-3x slower. `scripts/test.ts` now
+  gives Windows a 60 s default, and round-trip's sqlite seeds get 60 s too.
+- **The build toolchain tests ran twice:** `bun-native` runs the same pinned canary on the same
+  platforms as `cli`, and ran `build-cache`/`build-flags` again (about 40 s of test time on
+  windows-11-arm). They now run once, in `cli`. Expected saving: about 10 s on the critical path
+  (40 s of work across four workers).
+- **`node-windows` installs nothing now:** `test:node` imports only `node:*` and the sources,
+  which was checked by running it with no `node_modules` (139/139 pass). Each of the four jobs
+  saves its `bun install` (11-37 s) and `setup-bun`. These jobs are off the critical path.
+- **Dead ends:**
+  - Defender is already off on the hosted Windows images, windows-11-arm included (runner-images
+    `Configure-WindowsDefender.ps1`).
+  - A dependency cache does not help: Linux installs the same 112 packages in under 1 s, while
+    Windows spends its 11-37 s writing about 260 MB to NTFS, which a cache restore writes too.
+  - Dropping `bun install` from `cli` changes the release binary: the JS bundle is
+    byte-identical without `node_modules`, but the `--aot` executable is not (deterministic
+    either way, pinned canary, darwin-arm64).
+  - Concurrency with `cancel-in-progress` for pull requests was already in place.
+  - `bun test --timings` would gain little, because the Windows lane is already packed.
+
 ## 2026-11-24: 1.0.0-beta.12 (hardening)
 
 - **`FORCE_COLOR=1` in parallel Bun test workers:** `bun test --parallel` can inject ANSI color
