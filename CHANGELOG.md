@@ -5,6 +5,20 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- CLI scope: asks git for the origin first (`remote get-url origin`) and runs
+  `rev-parse --git-common-dir` only when the key or name needs it (no origin, or an origin with no
+  last segment) or to classify a failure, so a session start in a repository with
+  an origin runs one git instead of two. Keys, names and error codes are unchanged; a repository
+  whose path git prints with a control character is now refused only when that path is used, not
+  when the origin alone keys the scope. Measured `relembra hook` wall time at heavy load: min
+  145→113 ms with Homebrew git, 353→238 ms with `/usr/bin/git` first on PATH.
+- Wake: orders the scope in one pass, skips the coverage map when no summary is live, and checks
+  id and scope bounds without encoding short values; the same rendering, about 10% fewer
+  instructions for a 20,000-memory scope. A differential test pins both against the earlier
+  implementation.
+
 ## [1.0.0-beta.13] - 2026-11-26
 
 Security-audit hardening across the CLI, core guard and transfer, SQLite and Postgres stores, and
