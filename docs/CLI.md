@@ -59,7 +59,9 @@ is the library's host: it decides the scope and the principal, never the agent c
   - **Which git.** The first executable `git` on `PATH`, taking only absolute entries outside the
     working directory and every repository around it: each folder above it holding `.git` or laid
     out as a git directory, and, for a linked worktree or submodule, the checkout that owns its
-    git directory (followed through `gitdir:` and `commondir`). An empty or relative entry (`.`,
+    git directory (followed through `gitdir:` and `commondir`, each read only when it is a regular
+    file, by an open that never waits: a FIFO or device there is passed over, so it cannot hang a
+    session start). An empty or relative entry (`.`,
     `bin`) names a folder the current directory chooses, and an entry inside any of those
     checkouts holds whatever is checked out there; either would run a repository's own `git` on
     every session start. If `$HOME` is itself a repository, a `git` installed only below it is

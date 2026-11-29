@@ -602,6 +602,40 @@ describe("scope comes from the git project and the OS user, or RELEMBRA_SCOPE, n
     },
   );
 
+  posixCliTest("a .git or commondir that is a FIFO or a device is never read: no hang", () => {
+    const base = join(dirname(box.repo), "non-regular");
+    /** The lookup must answer, not wait: git itself is killed after 2 s (GIT_TIMEOUT_MS). */
+    const answers = (cwd: string) => {
+      const began = performance.now();
+      const result = run(box, ["check", "--json"], { cwd, timeoutMs: 15_000 });
+      expect(performance.now() - began).toBeLessThan(8_000);
+      return result;
+    };
+    const fifoDotGit = join(base, "fifo-dotgit");
+    mkdirSync(fifoDotGit, { recursive: true });
+    expect(spawnSync("mkfifo", [join(fifoDotGit, ".git")]).status).toBe(0);
+    // Regression (K-35): the PATH fence read this .git with a blocking read, before any git ran.
+    expect(answers(fifoDotGit).status).toBe(2);
+    const deviceDotGit = join(base, "device-dotgit");
+    mkdirSync(deviceDotGit, { recursive: true });
+    symlinkSync("/dev/zero", join(deviceDotGit, ".git"));
+    expect(answers(deviceDotGit).status).toBe(2);
+    // A linked worktree whose git directory's commondir is a FIFO.
+    const gitdir = join(base, "meta", "worktrees", "linked");
+    mkdirSync(gitdir, { recursive: true });
+    writeFileSync(join(gitdir, "HEAD"), "ref: refs/heads/main\n");
+    expect(spawnSync("mkfifo", [join(gitdir, "commondir")]).status).toBe(0);
+    const linked = join(base, "linked");
+    mkdirSync(linked, { recursive: true });
+    writeFileSync(join(linked, ".git"), `gitdir: ${gitdir}\n`);
+    expect(answers(linked).status).not.toBe(0);
+    // Positive control: an ordinary checkout beside them still gets its scope at once.
+    const plain = join(base, "plain");
+    gitInit(plain);
+    const control = answers(plain);
+    expect(control.json?.ok === true && control.json.data.scope).toBe(scopeFor(plain));
+  });
+
   posixCliTest("a path git prints with a newline is refused, never cut at the newline", () => {
     const base = join(dirname(box.repo), "newlines");
     const one = join(base, "newline\none");

@@ -16,8 +16,13 @@ The export format, the SQLite and Postgres schemas, and the CLI exit codes are u
   session-start hook as a pending carrier in `relembra check`. It used to record nothing, so
   `check` reported no pending erasure while every session since held the text (audit
   RLM-2026-11-01). A session start writes only when its wake carries a memory not yet recorded;
-  if that write cannot happen (a busy or read-only store), the hook prints nothing, where it used
-  to print the wake.
+  if that write cannot happen (a busy or read-only store), the hook prints no wake (with `--json`,
+  `data` is `null`), where it used to print the wake.
+- CLI scope: the `.git` file of a linked worktree or submodule, and its `commondir`, are read only
+  when they are regular files, through an open that never waits and is checked on the open
+  descriptor. A FIFO or a device there used to block every command run below that folder, the
+  session-start hook included, before git's 2 s timeout could apply (K-35, from the beta.13
+  review); it is now passed over, as an unreadable file was.
 - Release: the `ci` push to `main` signs SLSA build provenance for every CLI binary it builds (a
   separate `attest` job with `actions/attest`), and `scripts/deploy.sh hmo` refuses a Linux or
   Windows binary whose `gh attestation verify` fails for this repository's `ci.yml`, the release

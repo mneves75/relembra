@@ -2,9 +2,12 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   accessSync,
+  closeSync,
   constants,
   existsSync,
+  fstatSync,
   lstatSync,
+  openSync,
   readFileSync,
   realpathSync,
   statSync,
@@ -264,12 +267,31 @@ function isValidDotGit(dir: string): boolean {
     return false;
   }
   if (stats.isDirectory()) return isGitDir(dotgit, false);
-  if (!stats.isFile()) return false;
+  const text = readRegular(dotgit);
+  if (text === undefined) return false;
+  const line = stripCrlf(text);
+  return line.startsWith("gitdir: ") && line.length > "gitdir: ".length;
+}
+
+/**
+ * The text of the regular file at `path` (a symlink to one is followed), or undefined for anything
+ * else: missing, unreadable, a folder, a FIFO, a device. The open does not block and the type is
+ * checked on the open descriptor, which is what is read, so a FIFO swapped in after any earlier
+ * check cannot hang the lookup before git's timeout applies.
+ */
+function readRegular(path: string): string | undefined {
+  let fd: number;
   try {
-    const line = stripCrlf(readFileSync(dotgit, "utf8"));
-    return line.startsWith("gitdir: ") && line.length > "gitdir: ".length;
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
   } catch {
-    return false;
+    return undefined;
+  }
+  try {
+    return fstatSync(fd).isFile() ? readFileSync(fd, "utf8") : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
   }
 }
 
@@ -291,21 +313,20 @@ function markerAt(dir: string): "dotgit" | "bare" | undefined {
  * `.git` component (the git directory itself when it has none). Undefined otherwise.
  */
 function mainCheckout(dir: string): string | undefined {
-  try {
-    const gitfile = stripCrlf(readFileSync(join(dir, ".git"), "utf8"));
-    if (!gitfile.startsWith("gitdir: ")) return undefined;
-    const gitdir = resolve(dir, gitfile.slice("gitdir: ".length));
-    const commondir = join(gitdir, "commondir");
-    const common = existsSync(commondir)
-      ? resolve(gitdir, stripCrlf(readFileSync(commondir, "utf8")))
-      : gitdir;
-    const parts = safeRealpath(common).split(sep);
-    const dotgit = parts.indexOf(".git");
-    return dotgit < 0 ? parts.join(sep) : parts.slice(0, dotgit).join(sep) || sep;
-  } catch {
-    // A .git folder (EISDIR), or an unreadable file: nothing further to fence.
-    return undefined;
-  }
+  // A .git folder, or a .git that is not a readable regular file: nothing further to fence.
+  const gitfile = readRegular(join(dir, ".git"));
+  if (gitfile === undefined) return undefined;
+  const line = stripCrlf(gitfile);
+  if (!line.startsWith("gitdir: ")) return undefined;
+  const gitdir = resolve(dir, line.slice("gitdir: ".length));
+  const commondirFile = join(gitdir, "commondir");
+  const commondir = readRegular(commondirFile);
+  // A commondir that is there but is no readable regular file: nothing further, as before.
+  if (commondir === undefined && existsSync(commondirFile)) return undefined;
+  const common = commondir === undefined ? gitdir : resolve(gitdir, stripCrlf(commondir));
+  const parts = safeRealpath(common).split(sep);
+  const dotgit = parts.indexOf(".git");
+  return dotgit < 0 ? parts.join(sep) : parts.slice(0, dotgit).join(sep) || sep;
 }
 
 /**
