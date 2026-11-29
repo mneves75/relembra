@@ -511,7 +511,10 @@ Prints the wake for a session-start hook, in the output format both harnesses do
   `hook:session-start`, kind `hook`. The CLI cannot name the session, so a later redaction lists
   that one carrier as pending (`relembra check`), and it stays pending until a library host
   answers for it. Once every memory a wake carries is recorded, a session start writes nothing; a
-  recording that fails prints nothing, as any other error does.
+  recording that fails prints nothing, as any other error does. So while a wake carries an
+  unrecorded memory, a store another writer holds past the busy timeout (`store-busy`), or one
+  this user can read but not write, starts the session with no wake, where `relembra wake` still
+  prints it: an exposure is never left unrecorded.
 - It fails open, unconditionally: with no scope or no store yet, and on any error (a usage error,
   a bad `RELEMBRA_SCOPE` or `RELEMBRA_GLOBAL_SCOPE`, `unsafe-runtime-env`, git missing, a
   corrupt, locked, loose or newer store), it prints nothing on stdout and exits 0, so a session

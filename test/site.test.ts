@@ -126,8 +126,9 @@ describe("site: the browser bundle", () => {
     // the page loads the minified script, never the source beside it
     expect(html).toContain('<script defer src="assets/site.min.js"></script>');
     expect(html).not.toContain('src="assets/site.js"');
-    // still one classic script: an IIFE in strict mode, no module syntax
-    expect(fresh).toMatch(/^\/\*[^\n]*\*\/\n\(\(\)=>\{"use strict";/);
+    // still one classic script, strict from its first statement (whatever Bun's minifier keeps of
+    // the IIFE's own directive), then the IIFE; no module syntax
+    expect(fresh).toMatch(/^\/\*[^\n]*\*\/\n"use strict";\(\(\)=>\{(?!"use strict")/);
     expect(fresh).not.toMatch(/(^|[;}])\s*(import|export)\b/m);
   });
 

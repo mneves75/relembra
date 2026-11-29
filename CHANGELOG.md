@@ -15,7 +15,9 @@ The export format, the SQLite and Postgres schemas, and the CLI exit codes are u
   `hook:session-start` (kind `hook`) before printing it, so a later redaction lists the
   session-start hook as a pending carrier in `relembra check`. It used to record nothing, so
   `check` reported no pending erasure while every session since held the text (audit
-  RLM-2026-11-01). A session start writes only when its wake carries a memory not yet recorded.
+  RLM-2026-11-01). A session start writes only when its wake carries a memory not yet recorded;
+  if that write cannot happen (a busy or read-only store), the hook prints nothing, where it used
+  to print the wake.
 - Release: the `ci` push to `main` signs SLSA build provenance for every CLI binary it builds (a
   separate `attest` job with `actions/attest`), and `scripts/deploy.sh hmo` refuses a Linux or
   Windows binary whose `gh attestation verify` fails for this repository's `ci.yml`, the release
