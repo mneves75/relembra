@@ -159,7 +159,7 @@ A Postgres configuration for the CLI would be a change of its own.
 
 `relembra/pi-durable` gives a [pi-durable](https://github.com/earendil-works/pi) Harness the tools
 `memory_note`, `memory_find` and `memory_brief`, and a system prompt section carrying the wake,
-under the key `relembra_memory` (`MEMORY_SECTION_KEY`; section keys are shared by every extension). pi-durable is an optional peer dependency, pinned to exactly `1.4.0`, the version the tests
+under the key `relembra_memory` (`MEMORY_SECTION_KEY`; section keys are shared by every extension). pi-durable is an optional peer dependency, pinned to exactly `1.5.2`, the version the tests
 run against.
 
 ```ts
