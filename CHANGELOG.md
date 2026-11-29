@@ -3,7 +3,11 @@
 All notable changes to relembra. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## [1.0.0-beta.14] - 2026-11-29
+
+Erasure accounting for the session-start hook, signed build provenance for the hosted binaries, a
+SQLite open fix found by a TLA+ model, faster session starts and CI, and a lighter landing page.
+The export format, the SQLite and Postgres schemas, and the CLI exit codes are unchanged.
 
 ### Security
 
@@ -34,6 +38,32 @@ and the project uses [Semantic Versioning](https://semver.org/).
   id and scope bounds without encoding short values; the same rendering, about 10% fewer
   instructions for a 20,000-memory scope. A differential test pins both against the earlier
   implementation.
+- CI: `bun-native` no longer repeats the build toolchain tests that `bun-toolchain` already runs
+  (`RELEMBRA_SKIP_BUILD_TOOLCHAIN=1`); `node-windows` installs no Bun and no dev dependencies; the
+  Windows store tests and the SQLite round-trip seeds get headroom for slow hosted runners
+  (60 s).
+- Landing page: the first visit is 9.5% smaller (137 KB to 124 KB with gzip). Martian Mono ships
+  without its unused weights under 400, and the page loads a minified build of its script
+  (`site/assets/site.min.js`, from `bun run build:site`). A test holds the first-load bytes to a
+  budget; full-page screenshots differ by at most 0.01% of pixels, each by 1/255.
+
+### Fixed
+
+- SQLite: an open that fails for any reason other than a newer schema (the migration lock busy, a
+  pragma failing) closes keeping the WAL. A newer relembra can commit its schema after our last
+  version read and exit; the plain close was then the last connection and checkpointed that newer
+  WAL into the main file. A failed owner-only check still closes normally, removing the sidecars
+  SQLite created with the file's loose mode. Found by `docs/specs/formal/SqliteOpen.tla`.
+
+### Added
+
+- `test/properties/`: seeded, replayable property tests for 28 fixed bugs whose fix an in-process
+  property can express (27 properties; each of 37 mutations that reintroduce a bug fails one).
+  `docs/specs/bug-properties.md` maps each bug to its property and lists the fixes left to example,
+  backend and platform tests.
+- `docs/specs/formal/`: TLA+ models of the MCP session, the memory lifecycle, erasure delivery on
+  SQLite and Postgres, and the SQLite open, checked with everystate, with each run's state count,
+  the mutations each catches, and what is left unmodeled.
 
 ## [1.0.0-beta.13] - 2026-11-26
 
@@ -458,6 +488,8 @@ table of `docs/specs/IMPLEMENTATION-PLAN.md`. Known residuals are documented in 
 (import id existence) and `docs/CLI.md` (same-user trust model). Report vulnerabilities as
 [SECURITY.md](SECURITY.md) describes.
 
+[1.0.0-beta.14]: https://github.com/mneves75/relembra/releases/tag/v1.0.0-beta.14
+[1.0.0-beta.13]: https://github.com/mneves75/relembra/releases/tag/v1.0.0-beta.13
 [1.0.0-beta.12]: https://github.com/mneves75/relembra/releases/tag/v1.0.0-beta.12
 [1.0.0-beta.11]: https://github.com/mneves75/relembra/releases/tag/v1.0.0-beta.11
 [1.0.0-beta.10]: https://github.com/mneves75/relembra/releases/tag/v1.0.0-beta.10

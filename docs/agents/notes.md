@@ -5,6 +5,32 @@ Dated entries, newest first. Keep out secrets, local paths, private names and se
 the repository is public. Code and procedure live in their own files; this file holds only what
 those files cannot say: the mistake, the dead end, the thing that turned out to matter.
 
+## 2026-11-29: performance hillclimb (1.0.0-beta.14)
+
+Measured with instructions retired (`/usr/bin/time -l`) and in-process CPU time, interleaved,
+because wall time at a load average of 100 to 600 varied 3x for the same command.
+
+- The floor is the process: `relembra --help` retires about 95M instructions; `find` on a
+  20,000-memory scope about 158M, `wake` about 475M, on a 300-memory scope about 137M. A 100x
+  gain per invocation is impossible while the CLI is a process per call; a resident server
+  (`relembra mcp`) already avoids it.
+- Lazy builtin imports, stubbing `node:crypto` and `node:child_process`, and a light projection for
+  the wake's select gained nothing measurable or kept the cost O(N). Rejected.
+- `git` dominates a session start's wall time, not relembra: the `/usr/bin/git` shim costs 0.45-1 s
+  per call at load, Homebrew git 0.03-0.15 s. Asking for the origin first saves one git call per
+  session start (`src/cli/scope.ts`).
+- Wake at 20,000 is SQL about 11 ms and JS about 20 ms warm; the one-pass order cut about 10%. An
+  O(budget) wake needs a new optional Store port method; it pays only for scopes far above a
+  thousand memories, so it is not done.
+- Find: the `term_postings` to `term_docs` join is about 75% of the read. Splitting it gained
+  about 3% of a CLI find; `PRAGMA mmap_size` read faster but turns an I/O error into SIGBUS, which
+  breaks the hook's exit-0 contract. The order-of-magnitude lever is top-k BM25 (WAND or MaxScore
+  with per-term maximum scores), a ranking change for a later release.
+- Dead code: `knip` finds no unused export in `src`; the unused files it lists are eval
+  candidates and examples loaded by path and site assets. Nothing was deleted on its word.
+- `everystate` exits 12 for a broken invariant and 13 for a broken action property; long model
+  runs go in a script file, since the shell guard times out on long commands.
+
 ## 2026-11-29: hosted CI timing
 
 Source: `gh run view <id> --json jobs` step times over eight runs (26 to 29 November) and the
