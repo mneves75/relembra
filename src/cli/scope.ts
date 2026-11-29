@@ -317,7 +317,8 @@ function mainCheckout(dir: string): string | undefined {
  * common git directory, named by that repository's folder. The origin is asked first: with one
  * that names its repository, the key needs nothing else, so a session start runs one git, not
  * two. Any other answer (no origin, a failure, not a repository) asks for the git directory,
- * which classifies it as before. A local origin costs another question, `rev-parse
+ * which classifies it as before. With no `.git` found walking up, the git directory is asked
+ * first: outside a repository that one answer is the whole lookup. A local origin costs another question, `rev-parse
  * --show-toplevel`, for the folder git resolves it against.
  *
  * `remote get-url` rather than `ls-remote --get-url`: both apply insteadOf, but with no origin
@@ -382,6 +383,8 @@ function gitProject(env: CliEnv, cwd: string): { key: string; name: string } | u
     const repoDir = basename(dir) === ".git" ? dirname(dir) : dir;
     return basename(repoDir).replace(/\.git$/, "") || basename(repoDir);
   };
+  // With no .git found walking up, the likeliest answer is no repository: one question settles it.
+  if (marker === undefined && commonDir() === undefined) return undefined;
   const origin = runGit(git, env, ["-C", cwd, "remote", "get-url", "origin"]);
   if (origin.status !== 0 || origin.stdout === "") {
     const dir = commonDir();

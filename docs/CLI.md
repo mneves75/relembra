@@ -49,8 +49,10 @@ is the library's host: it decides the scope and the principal, never the agent c
     `git -C <cwd> rev-parse --path-format=absolute --git-common-dir` (real-pathed) names the
     repository, which every linked worktree and a separate git dir's worktrees all have, and is
     asked only when the origin alone does not key and name the project (no origin, or a URL with
-    no last segment) or git refused the first question. So a session start in a
-    repository with an ordinary origin runs one git. Not
+    no last segment) or git refused the first question, and asked first when no `.git` or git
+    directory is found above the folder, where it usually answers that there is no repository. So
+    a session start in a repository with an ordinary origin, or outside any repository, runs one
+    git. Not
     `ls-remote --get-url origin`: with no origin it prints `origin` and exits 0, which reads like
     a relative remote, where `remote get-url` exits 2. Needs git 2.31 or later
     (`--path-format`). A submodule is its own project.

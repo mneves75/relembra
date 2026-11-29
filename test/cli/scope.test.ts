@@ -457,10 +457,12 @@ describe("scope comes from the git project and the OS user, or RELEMBRA_SCOPE, n
     mkdirSync(bin, { recursive: true });
     writeFileSync(join(bin, "git"), `#!/bin/sh\necho "$*" >> '${log}'\nexec '${realGit}' "$@"\n`);
     chmodSync(join(bin, "git"), 0o755);
+    const env = { PATH: `${bin}:/usr/bin:/bin` };
+    const gits = () => readFileSync(log, "utf8").trim().split("\n").length;
     const calls = (cwd: string) => {
       rmSync(log, { force: true });
-      const { scope } = ok(box, ["check"], { cwd, env: { PATH: `${bin}:/usr/bin:/bin` } });
-      return { scope, git: readFileSync(log, "utf8").trim().split("\n").length };
+      const { scope } = ok(box, ["check"], { cwd, env });
+      return { scope, git: gits() };
     };
     // Regression: every session start asked rev-parse before the origin, two gits instead of one.
     expect(calls(withOrigin)).toEqual({
@@ -469,6 +471,12 @@ describe("scope comes from the git project and the OS user, or RELEMBRA_SCOPE, n
     });
     // Positive control: without an origin the git directory is still asked for, and keys it.
     expect(calls(noOrigin)).toEqual({ scope: scopeFor(noOrigin), git: 2 });
+    // Outside any repository git is asked once, as before the origin went first.
+    const plain = join(base, "plain");
+    mkdirSync(plain, { recursive: true });
+    rmSync(log, { force: true });
+    refused(box, ["check"], 2, "no-scope", { cwd: plain, env });
+    expect(gits()).toBe(1);
   });
 
   posixCliTest("a git in any enclosing checkout, or a worktree's main one, never runs", () => {
