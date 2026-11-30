@@ -444,6 +444,41 @@ describe("scope comes from the git project and the OS user, or RELEMBRA_SCOPE, n
     },
   );
 
+  posixCliTest("an origin naming its repository costs one git, with the same scope", () => {
+    const base = join(dirname(box.repo), "git-count");
+    const withOrigin = join(base, "with-origin");
+    const noOrigin = join(base, "no-origin");
+    gitInit(withOrigin);
+    git(withOrigin, "remote", "add", "origin", "https://example.invalid/team/counted.git");
+    gitInit(noOrigin);
+    const realGit = Bun.which("git") as string;
+    const bin = join(box.home, "counting-git");
+    const log = join(box.home, "git-calls");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "git"), `#!/bin/sh\necho "$*" >> '${log}'\nexec '${realGit}' "$@"\n`);
+    chmodSync(join(bin, "git"), 0o755);
+    const env = { PATH: `${bin}:/usr/bin:/bin` };
+    const gits = () => readFileSync(log, "utf8").trim().split("\n").length;
+    const calls = (cwd: string) => {
+      rmSync(log, { force: true });
+      const { scope } = ok(box, ["check"], { cwd, env });
+      return { scope, git: gits() };
+    };
+    // Regression: every session start asked rev-parse before the origin, two gits instead of one.
+    expect(calls(withOrigin)).toEqual({
+      scope: `${USER}/counted-${hash16("origin:example.invalid/team/counted")}`,
+      git: 1,
+    });
+    // Positive control: without an origin the git directory is still asked for, and keys it.
+    expect(calls(noOrigin)).toEqual({ scope: scopeFor(noOrigin), git: 2 });
+    // Outside any repository git is asked once, as before the origin went first.
+    const plain = join(base, "plain");
+    mkdirSync(plain, { recursive: true });
+    rmSync(log, { force: true });
+    refused(box, ["check"], 2, "no-scope", { cwd: plain, env });
+    expect(gits()).toBe(1);
+  });
+
   posixCliTest("a git in any enclosing checkout, or a worktree's main one, never runs", () => {
     const base = join(dirname(box.repo), "enclosing");
     const main = join(base, "main");
@@ -567,6 +602,47 @@ describe("scope comes from the git project and the OS user, or RELEMBRA_SCOPE, n
     },
   );
 
+  /**
+   * K-35: the PATH fence read a linked worktree's `.git` and its `commondir` with blocking reads,
+   * before any git ran, so a FIFO there hung the lookup. It must answer at once (git
+   * itself is killed after GIT_TIMEOUT_MS, 2 s), with the given refusal.
+   */
+  function refusedFast(cwd: string, rule: string) {
+    const began = performance.now();
+    const result = run(box, ["check", "--json"], { cwd, timeoutMs: 15_000 });
+    expect(performance.now() - began).toBeLessThan(8_000);
+    expect({
+      status: result.status,
+      error: result.json?.ok === false && result.json.error,
+    }).toEqual({ status: 2, error: { code: "no-scope", rule } });
+  }
+  const nonRegular = (name: string) => {
+    const dir = join(dirname(box.repo), "non-regular", name);
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  };
+
+  posixCliTest("a .git that is a FIFO is never read: the lookup answers at once", () => {
+    const dir = nonRegular("fifo-dotgit");
+    expect(spawnSync("mkfifo", [join(dir, ".git")]).status).toBe(0);
+    refusedFast(dir, "git-failed");
+    // Positive control: an ordinary checkout beside it still gets its scope.
+    const plain = nonRegular("plain");
+    gitInit(plain);
+    expect(ok(box, ["check"], { cwd: plain }).scope).toBe(scopeFor(plain));
+  });
+
+  posixCliTest("a linked worktree whose commondir is a FIFO is never read by relembra", () => {
+    const gitdir = join(nonRegular("meta"), "worktrees", "linked");
+    mkdirSync(gitdir, { recursive: true });
+    writeFileSync(join(gitdir, "HEAD"), "ref: refs/heads/main\n");
+    expect(spawnSync("mkfifo", [join(gitdir, "commondir")]).status).toBe(0);
+    const linked = nonRegular("linked");
+    writeFileSync(join(linked, ".git"), `gitdir: ${gitdir}\n`);
+    // git itself waits on that commondir and is killed at its timeout: git-unavailable.
+    refusedFast(linked, "git-unavailable");
+  });
+
   posixCliTest("a path git prints with a newline is refused, never cut at the newline", () => {
     const base = join(dirname(box.repo), "newlines");
     const one = join(base, "newline\none");
@@ -582,6 +658,14 @@ describe("scope comes from the git project and the OS user, or RELEMBRA_SCOPE, n
     const spaced = join(base, "with space ");
     gitInit(spaced);
     expect(ok(box, ["check"], { cwd: spaced }).scope).toBe(scopeFor(spaced));
+    // With an origin, the origin alone keys the scope (the path is never asked for): both
+    // checkouts are its project, and the scope holds no control character.
+    for (const repo of [one, two])
+      git(repo, "remote", "add", "origin", "https://example.invalid/team/nl.git");
+    const keyed = [one, two].map((repo) => ok(box, ["check"], { cwd: repo }).scope);
+    expect(keyed[0]).toBe(keyed[1]);
+    expect(keyed[0]).toBe(`${USER}/nl-${hash16("origin:example.invalid/team/nl")}`);
+    expect(keyed[0]).not.toMatch(/\p{Cc}/u);
   });
 
   cliTest("a relative origin resolves against the working tree, as git resolves it", () => {

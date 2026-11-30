@@ -242,8 +242,9 @@ describe("export then import reproduces a random store", () => {
         await target.close();
         dir.remove();
       }
-      // Bun's 5 s default: the first sqlite seed took 5.4 s on a hosted Windows runner.
-    }, 30_000);
+      // Above Bun's 5 s default and scripts/test.ts's Windows default: a seed takes about 11 s
+      // on a hosted Windows runner and took 34 s on a slow one.
+    }, 60_000);
   }
 
   test("the corpora exercise every event kind, redacted forms included", async () => {

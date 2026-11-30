@@ -5,6 +5,81 @@ Dated entries, newest first. Keep out secrets, local paths, private names and se
 the repository is public. Code and procedure live in their own files; this file holds only what
 those files cannot say: the mistake, the dead end, the thing that turned out to matter.
 
+## 2026-11-30: publishing 1.0.0-beta.14
+
+- `scripts/deploy.sh` finds the security gate record only under the running checkout's
+  `.scratch/security-gate/`, and `release-check.json` names its manifest by absolute path. When
+  the release check ran in a worktree, run `hmo` and `prd` there with a copy of the gate record,
+  and keep the release, deploy and gate directories after the worktree goes.
+- The independent acceptance took ten attempts, five of them only on the accuracy of the private
+  gate record. What converged: a verifier pass that lists every statement broader than its
+  evidence (no verdict), then a rewrite that cuts rather than explains, with a `file:line` or a
+  retained log behind each claim and every cited commit an ancestor of the candidate.
+
+## 2026-11-29: performance hillclimb (1.0.0-beta.14)
+
+Measured with instructions retired (`/usr/bin/time -l`) and in-process CPU time, interleaved,
+because wall time at a load average of 100 to 600 varied 3x for the same command.
+
+- The floor is the process: `relembra --help` retires about 95M instructions; `find` on a
+  20,000-memory scope about 158M, `wake` about 475M, on a 300-memory scope about 137M. A 100x
+  gain per invocation is impossible while the CLI is a process per call; a resident server
+  (`relembra mcp`) already avoids it.
+- Lazy builtin imports, stubbing `node:crypto` and `node:child_process`, and a light projection for
+  the wake's select gained nothing measurable or kept the cost O(N). Rejected.
+- `git` dominates a session start's wall time, not relembra: the `/usr/bin/git` shim costs 0.45-1 s
+  per call at load, Homebrew git 0.03-0.15 s. Asking for the origin first saves one git call per
+  session start (`src/cli/scope.ts`).
+- Wake at 20,000 is SQL about 11 ms and JS about 20 ms warm; the one-pass order cut about 10%. An
+  O(budget) wake needs a new optional Store port method; it pays only for scopes far above a
+  thousand memories, so it is not done.
+- Find: the `term_postings` to `term_docs` join is about 75% of the read. Splitting it gained
+  about 3% of a CLI find; `PRAGMA mmap_size` read faster but turns an I/O error into SIGBUS, which
+  breaks the hook's exit-0 contract. The order-of-magnitude lever is top-k BM25 (WAND or MaxScore
+  with per-term maximum scores), a ranking change for a later release.
+- Dead code: `knip` finds no unused export in `src`; the unused files it lists are eval
+  candidates and examples loaded by path and site assets. Nothing was deleted on its word.
+- `everystate` exits 12 for a broken invariant and 13 for a broken action property; long model
+  runs go in a script file, since the shell guard times out on long commands.
+
+## 2026-11-29: hosted CI timing
+
+Source: `gh run view <id> --json jobs` step times over eight runs (26 to 29 November) and the
+per-test times in the Windows job logs. Wall time is about 7 min. The critical path is
+`cli binary (windows-11-arm)` (83-98 s), then `bun (windows-11-arm)` (305-344 s), whose
+`test:all` step is 257-266 s.
+
+- **Windows is throughput-bound:** on windows-11-arm the parallel lane holds about 904 s of test
+  time on four workers and takes 265 s, so cutting work helps there and reordering files does
+  not. Most of that time is PowerShell: each new SQLite store spawns it twice
+  (`readWindowsChain`, then `createStoreUnderLock`), about 1.5 s each under load, while the same
+  files take milliseconds on Linux. It cannot drop to one spawn per process while
+  `openSqliteStore` is synchronous. Running it once per store means moving `chainRefusal` into
+  the PowerShell program, which is a security change in its own right.
+- **The Windows failures on main (45857160179, 45899125451) were load, not code:** the same
+  tests failed both times. The optmem "redacted record ... sqlite store" test (three stores, about
+  10 s normally) hit the 20 s default, a CLI `beforeAll` `init` was killed at the same limit
+  (`status null`), and round-trip seed 1000 (11 s normally) hit its own 30 s. Those runners were
+  1.1-1.4x slower overall, and their store-making tests 2-3x slower. `scripts/test.ts` now
+  gives Windows a 60 s default, and round-trip's sqlite seeds get 60 s too.
+- **The build toolchain tests ran twice:** `bun-native` runs the same pinned canary on the same
+  platforms as `cli`, and ran `build-cache`/`build-flags` again (about 40 s of test time on
+  windows-11-arm). They now run once, in `cli`. Expected saving: about 10 s on the critical path
+  (40 s of work across four workers).
+- **`node-windows` installs nothing now:** `test:node` imports only `node:*` and the sources,
+  which was checked by running it with no `node_modules` (139/139 pass). Each of the four jobs
+  saves its `bun install` (11-37 s) and `setup-bun`. These jobs are off the critical path.
+- **Dead ends:**
+  - Defender is already off on the hosted Windows images, windows-11-arm included (runner-images
+    `Configure-WindowsDefender.ps1`).
+  - A dependency cache does not help: Linux installs the same 112 packages in under 1 s, while
+    Windows spends its 11-37 s writing about 260 MB to NTFS, which a cache restore writes too.
+  - Dropping `bun install` from `cli` changes the release binary: the JS bundle is
+    byte-identical without `node_modules`, but the `--aot` executable is not (deterministic
+    either way, pinned canary, darwin-arm64).
+  - Concurrency with `cancel-in-progress` for pull requests was already in place.
+  - `bun test --timings` would gain little, because the Windows lane is already packed.
+
 ## 2026-11-24: 1.0.0-beta.12 (hardening)
 
 - **`FORCE_COLOR=1` in parallel Bun test workers:** `bun test --parallel` can inject ANSI color

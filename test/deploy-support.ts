@@ -48,7 +48,7 @@ const GH_SHIM = `#!/usr/bin/env bash
 # A gh that serves fixtures from $GH_FIXTURES and appends every invocation to $GH_LOG. Marker
 # files in $GH_FIXTURES make a step fail: fail-release-create, fail-draft-download, fail-edit
 # (GitHub did not apply it), fail-edit-applied (GitHub applied it and then the connection broke),
-# fail-watch-<run id>, fail-api.
+# fail-watch-<run id>, fail-api, fail-attestation.
 set -u
 printf '%s\\n' "$*" >>"$GH_LOG"
 value() { # value NAME ARGS...: the argument after NAME
@@ -65,6 +65,8 @@ case "$1 $2" in
     dir=$(value --dir "$@"); mkdir -p "$dir"; cp -R "$GH_FIXTURES/artifacts/." "$dir/" ;;
   "run list")
     cat "$GH_FIXTURES/run-list-$(value --workflow "$@").json" ;;
+  "attestation verify")
+    [ -f "$GH_FIXTURES/fail-attestation" ] && { echo "no attestations found" >&2; exit 1; }; exit 0 ;;
   "run watch")
     # An executable on-watch in the fixtures runs while a run is "watched": the world moves.
     [ -x "$GH_FIXTURES/on-watch" ] && "$GH_FIXTURES/on-watch" "$3"

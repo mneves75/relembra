@@ -7,8 +7,78 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Documentation
 
-- The README, `docs/ARCHITECTURE.md`, the landing page and the `relembra/pi-durable` header name the pi-durable peer
-  the package pins and tests, `1.5.2`, instead of `1.4.0`.
+- The README, `docs/ARCHITECTURE.md`, the landing page and the `relembra/pi-durable` header
+  name the pi-durable peer the package pins and tests, `1.5.2`, instead of `1.4.0`.
+
+## [1.0.0-beta.14] - 2026-11-29
+
+Erasure accounting for the session-start hook, signed build provenance for the hosted binaries, a
+SQLite open fix found by a TLA+ model, faster session starts and CI, and a lighter landing page.
+The export format, the SQLite and Postgres schemas, and the CLI exit codes are unchanged.
+
+### Security
+
+- CLI hook: `relembra hook` records each wake it prints as an exposure under the carrier
+  `hook:session-start` (kind `hook`) before printing it, so a later redaction lists the
+  session-start hook as a pending carrier in `relembra check`. It used to record nothing, so
+  `check` reported no pending erasure while every session since held the text (audit
+  RLM-2026-11-01). A session start writes only when its wake carries a memory not yet recorded;
+  if that write cannot happen (a busy or read-only store), the hook prints no wake (with `--json`,
+  `data` is `null`), where it used to print the wake.
+- CLI scope: the `.git` file of a linked worktree or submodule, and its `commondir`, are read only
+  when they are regular files, through an open that never waits and is checked on the open
+  descriptor. A FIFO there used to block every command run below that folder, the session-start
+  hook included, before git's 2 s timeout could apply (K-35, from the beta.13 review); a FIFO or a
+  device is now passed over, as an unreadable file was.
+- Release: the `ci` push to `main` signs SLSA build provenance for every CLI binary it builds (a
+  separate `attest` job with `actions/attest`), and `scripts/deploy.sh hmo` refuses a Linux or
+  Windows binary whose `gh attestation verify` fails for this repository's `ci.yml`, the release
+  commit and `main`. Check a download with `gh attestation verify <file> --repo
+  mneves75/relembra` (README). The macOS binary is built on the release machine and has no
+  attestation (audit RLM-2026-11-02).
+- Audit: `docs/security/AUDIT-2026-11.md`, the 2026-11 audit of every layer, with both findings'
+  resolution.
+
+### Changed
+
+- CLI scope: asks git for the origin first (`remote get-url origin`) and runs
+  `rev-parse --git-common-dir` only when the key or name needs it (no origin, or an origin with no
+  last segment) or to classify a failure, so a session start in a repository with
+  an origin runs one git instead of two. With no `.git` above the folder, `rev-parse` goes first,
+  so a session start outside any repository still runs one git. Keys, names and error codes are unchanged; a repository
+  whose path git prints with a control character is now refused only when that path is used, not
+  when the origin alone keys the scope. Measured `relembra hook` wall time at heavy load: min
+  145→113 ms with Homebrew git, 353→238 ms with `/usr/bin/git` first on PATH.
+- Wake: orders the scope in one pass, skips the coverage map when no summary is live, and checks
+  id and scope bounds without encoding short values; the same rendering, about 10% fewer
+  instructions for a 20,000-memory scope. A differential test pins both against the earlier
+  implementation.
+- CI: `bun-native` no longer repeats the build toolchain tests that `bun-toolchain` already runs
+  (`RELEMBRA_SKIP_BUILD_TOOLCHAIN=1`); `node-windows` installs no Bun and no dev dependencies; the
+  Windows store tests and the SQLite round-trip seeds get headroom for slow hosted runners
+  (60 s).
+- Landing page: the first visit is 9.5% smaller (137 KB to 124 KB with gzip). Martian Mono ships
+  without its unused weights under 400, and the page loads a minified build of its script
+  (`site/assets/site.min.js`, from `bun run build:site`). A test holds the first-load bytes to a
+  budget; full-page screenshots differ by at most 0.01% of pixels, each by 1/255.
+
+### Fixed
+
+- SQLite: an open that fails for any reason other than a newer schema (the migration lock busy, a
+  pragma failing) closes keeping the WAL. A newer relembra can commit its schema after our last
+  version read and exit; the plain close was then the last connection and checkpointed that newer
+  WAL into the main file. A failed owner-only check still closes normally, removing the sidecars
+  SQLite created with the file's loose mode. Found by `docs/specs/formal/SqliteOpen.tla`.
+
+### Added
+
+- `test/properties/`: seeded, replayable property tests for 28 fixed bugs whose fix an in-process
+  property can express (27 properties; each of 37 mutations that reintroduce a bug fails one).
+  `docs/specs/bug-properties.md` maps each bug to its property and lists the fixes left to example,
+  backend and platform tests.
+- `docs/specs/formal/`: TLA+ models of the MCP session, the memory lifecycle, erasure delivery on
+  SQLite and Postgres, and the SQLite open, checked with everystate, with each run's state count,
+  the mutations each catches, and what is left unmodeled.
 
 ## [1.0.0-beta.13] - 2026-11-26
 
@@ -433,6 +503,8 @@ table of `docs/specs/IMPLEMENTATION-PLAN.md`. Known residuals are documented in 
 (import id existence) and `docs/CLI.md` (same-user trust model). Report vulnerabilities as
 [SECURITY.md](SECURITY.md) describes.
 
+[1.0.0-beta.14]: https://github.com/mneves75/relembra/releases/tag/v1.0.0-beta.14
+[1.0.0-beta.13]: https://github.com/mneves75/relembra/releases/tag/v1.0.0-beta.13
 [1.0.0-beta.12]: https://github.com/mneves75/relembra/releases/tag/v1.0.0-beta.12
 [1.0.0-beta.11]: https://github.com/mneves75/relembra/releases/tag/v1.0.0-beta.11
 [1.0.0-beta.10]: https://github.com/mneves75/relembra/releases/tag/v1.0.0-beta.10

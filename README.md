@@ -25,7 +25,7 @@ and storage (an adapter). relembra enforces the rules:
 - **Measured.** An evaluation harness with leak, scope, retrieval and wake-coverage gates, plus
   controls that must fail. Results: [docs/eval/](docs/eval/).
 
-Version: 1.0.0-beta.13, a beta ([changelog](CHANGELOG.md),
+Version: 1.0.0-beta.14, a beta ([changelog](CHANGELOG.md),
 [releases](https://github.com/mneves75/relembra/releases)). Release procedure:
 [docs/RELEASE.md](docs/RELEASE.md).
 Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -232,9 +232,20 @@ sh install.sh relembra-linux-x64 SHA256SUMS  # verifies the checksum, installs t
 On Windows, check the hash with `Get-FileHash` and copy the binary onto `PATH` as
 `relembra.exe`; the session hook needs Git Bash ([docs/CLI.md](docs/CLI.md#windows)).
 
+`SHA256SUMS` comes from the same release, so it proves the download is intact, not who built it.
+From 1.0.0-beta.14 the Linux and Windows binaries also carry signed build provenance from the CI
+run that built them; check one with the GitHub CLI before installing it:
+
+```sh
+gh attestation verify relembra-linux-x64 --repo mneves75/relembra
+```
+
+The macOS binary is built and tested on the release machine (`--aot` cannot cross-compile), so it
+has a checksum and no attestation.
+
 Before replacing an installed executable, retain a backup and its hash. Verify installed bytes
 against the release checksum and export metadata from a disposable store
-(`relembra: "1.0.0-beta.13"`); `relembra --version` prints the version the binary was built as. The [release procedure](docs/RELEASE.md) covers isolated checks and
+(`relembra: "1.0.0-beta.14"`); `relembra --version` prints the version the binary was built as. The [release procedure](docs/RELEASE.md) covers isolated checks and
 rollback without opening a live memory store. After verification, `relembra init` prints the
 session hook for your agent.
 
@@ -343,8 +354,9 @@ scripts/check-release.sh # the gate, then the strict latency benchmark on the sa
 ```
 
 The landing page is `site/`: static files, no build step besides `bun run build:site`, which bundles
-the library into `site/assets/relembra.js` so the page's demos run the real code in the browser
-(`test/site.test.ts` fails while that file is stale). Preview it with
+the library into `site/assets/relembra.js` so the page's demos run the real code in the browser,
+and minifies the page's own script, `site/assets/site.js`, into `site/assets/site.min.js`, the one
+the page loads (`test/site.test.ts` fails while either output is stale). Preview it with
 `python3 -m http.server --directory site`, or open `site/index.html` directly.
 The `pages` workflow (`gh workflow run pages.yml --ref main`) publishes it to GitHub Pages with
 OIDC, no stored token: `scripts/site/assemble.sh <new directory>` builds what ships from the

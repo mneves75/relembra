@@ -84,7 +84,13 @@ function checkMetadata(memory: Memory): void {
 }
 
 function bounded(field: "id" | "scope", value: unknown, maxBytes: number): void {
-  if (typeof value !== "string" || value === "" || utf8Bytes(value) > maxBytes) {
+  // A UTF-16 code unit is at most 3 UTF-8 bytes (a surrogate pair is 4 for 2), so a short value
+  // fits without encoding it.
+  if (
+    typeof value !== "string" ||
+    value === "" ||
+    (value.length * 3 > maxBytes && utf8Bytes(value) > maxBytes)
+  ) {
     throw new TypeError(`a stored memory's ${field} is not 1 to ${maxBytes} UTF-8 bytes`);
   }
 }
@@ -122,9 +128,17 @@ const TRUST_RANK: Readonly<Record<Trust, number>> = { untrusted: 0, agent: 1, ow
  * trusted summary never displaces what it summarizes in a wake, nor makes it not due in pending.
  */
 export function coveredIds(memories: readonly Memory[]): Set<MemoryId> {
-  const byId = new Map(memories.map((memory) => [memory.id, memory]));
   const covered = new Set<MemoryId>();
-  for (const summary of memories) {
+  const summaries = memories.filter(isSummary);
+  if (summaries.length === 0) return covered;
+  // Only a memory some summary lists can be covered. The last of a repeated id wins, as it would
+  // in a Map of every memory.
+  const listed = new Set(
+    summaries.flatMap((summary) => (summary.sources ?? []).map((s) => s.memoryId)),
+  );
+  const byId = new Map<MemoryId, Memory>();
+  for (const memory of memories) if (listed.has(memory.id)) byId.set(memory.id, memory);
+  for (const summary of summaries) {
     for (const { memoryId, revision } of summary.sources ?? []) {
       const source = byId.get(memoryId);
       if (source === undefined || source.revision.number !== revision) continue;
@@ -148,22 +162,19 @@ export function coveredIds(memories: readonly Memory[]): Set<MemoryId> {
  */
 export function wakeOrder(memories: readonly Memory[]): Memory[] {
   const sorted = [...memories].sort(newestFirst);
-  const isPinned = (memory: Memory) => memory.pinned && trustOf(memory) !== "untrusted";
   const covered = coveredIds(sorted);
-  const isCovered = (memory: Memory) => covered.has(memory.id);
-  const rest = sorted.filter((memory) => !isPinned(memory));
-  const uncovered = rest.filter((memory) => !isCovered(memory));
-  const summaries = uncovered
-    .filter(isSummary)
-    .sort((a, b) => TRUST_RANK[trustOf(b)] - TRUST_RANK[trustOf(a)] || newestFirst(a, b));
-  return [
-    ...sorted.filter(isPinned),
-    ...trustedFirst([
-      ...uncovered.filter((memory) => !isSummary(memory)),
-      ...summaries,
-      ...rest.filter(isCovered),
-    ]),
-  ];
+  const pinned: Memory[] = [];
+  const recent: Memory[] = [];
+  const summaries: Memory[] = [];
+  const coveredMemories: Memory[] = [];
+  for (const memory of sorted) {
+    if (memory.pinned && trustOf(memory) !== "untrusted") pinned.push(memory);
+    else if (covered.has(memory.id)) coveredMemories.push(memory);
+    else if (isSummary(memory)) summaries.push(memory);
+    else recent.push(memory);
+  }
+  summaries.sort((a, b) => TRUST_RANK[trustOf(b)] - TRUST_RANK[trustOf(a)] || newestFirst(a, b));
+  return [...pinned, ...trustedFirst([...recent, ...summaries, ...coveredMemories])];
 }
 
 /**
