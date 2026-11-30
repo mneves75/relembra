@@ -749,9 +749,14 @@ describe.skipIf(NO_RELEASE_TOOLING)(
     const steps = pages.jobs.build.steps;
     const guard = steps[0] as Step;
     const SHA = "0123456789abcdef0123456789abcdef01234567";
-    const runGuard = (githubSha: string, input: string) =>
+    const runGuard = (githubSha: string, input: string, githubRef = "refs/heads/main") =>
       spawnSync("bash", ["-e", "-c", guard.run ?? "exit 0"], {
-        env: { PATH: process.env["PATH"] ?? "", GITHUB_SHA: githubSha, EXPECTED_SHA: input },
+        env: {
+          PATH: process.env["PATH"] ?? "",
+          GITHUB_REF: githubRef,
+          GITHUB_SHA: githubSha,
+          EXPECTED_SHA: input,
+        },
         encoding: "utf8",
       });
 
@@ -769,8 +774,13 @@ describe.skipIf(NO_RELEASE_TOOLING)(
       expect(pages.jobs.deploy.needs).toBe("build");
     });
 
-    test("the guard passes the gated commit and fails any other or malformed one", () => {
+    test("the guard passes the gated commit on refs/heads/main and fails any other ref or SHA", () => {
       expect(runGuard(SHA, SHA).status).toBe(0);
+      for (const badRef of ["", "refs/heads/release/1.0.0-beta.15", "refs/tags/v1.0.0-beta.15"]) {
+        const wrongRef = runGuard(SHA, SHA, badRef);
+        expect(wrongRef.status).not.toBe(0);
+        expect(wrongRef.stdout + wrongRef.stderr).toContain("not refs/heads/main");
+      }
       const other = runGuard(SHA, `${SHA.slice(0, 39)}8`);
       expect(other.status).not.toBe(0);
       expect(other.stdout + other.stderr).toContain("not the gated commit");

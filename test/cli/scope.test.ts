@@ -444,6 +444,51 @@ describe("scope comes from the git project and the OS user, or RELEMBRA_SCOPE, n
     },
   );
 
+  posixCliTest(
+    "a linked worktree whose gitdir traverses a symlink still fences the main checkout's PATH entry",
+    () => {
+      const base = join(dirname(box.repo), "symlink-worktree-fence");
+      const main = join(base, "main-repo");
+      gitInit(main);
+      git(main, "commit", "-q", "--allow-empty", "-m", "init");
+      const wt = join(base, "linked-wt");
+      git(main, "worktree", "add", "-q", wt);
+
+      const realGit = Bun.which("git") as string;
+      const marker = join(box.home, "symlink-wt-fake-git");
+      const fakeBin = join(main, "bin");
+      mkdirSync(fakeBin, { recursive: true });
+      writeFileSync(
+        join(fakeBin, "git"),
+        `#!/bin/sh\necho ran >> '${marker}'\nexec '${realGit}' "$@"\n`,
+      );
+      chmodSync(join(fakeBin, "git"), 0o755);
+
+      const symDir = join(base, "a", "b");
+      mkdirSync(symDir, { recursive: true });
+      const symWt = join(symDir, "sym-wt");
+      symlinkSync(join(main, ".git", "worktrees", "linked-wt"), symWt);
+      writeFileSync(join(wt, ".git"), `gitdir: ${symWt}\n`);
+
+      const hostPath = `${fakeBin}:${dirname(realGit)}:/usr/bin:/bin`;
+      expect(ok(box, ["check"], { cwd: wt, env: { PATH: hostPath } }).scope).toBe(scopeFor(main));
+      expect(existsSync(marker)).toBe(false);
+
+      // Positive control: the fake git leaves its mark when invoked directly.
+      spawnSync(join(fakeBin, "git"), ["--version"]);
+      expect(readFileSync(marker, "utf8")).toBe("ran\n");
+    },
+  );
+
+  posixCliTest(
+    "an oversized .git pointer file is safely refused without reading past the cap",
+    () => {
+      const dir = nonRegular("oversized-dotgit");
+      writeFileSync(join(dir, ".git"), `gitdir: ${"a".repeat(80 * 1024)}\n`);
+      refusedFast(dir, "git-failed");
+    },
+  );
+
   posixCliTest("an origin naming its repository costs one git, with the same scope", () => {
     const base = join(dirname(box.repo), "git-count");
     const withOrigin = join(base, "with-origin");

@@ -8,7 +8,7 @@ import {
   fstatSync,
   lstatSync,
   openSync,
-  readFileSync,
+  readSync,
   realpathSync,
   statSync,
 } from "node:fs";
@@ -273,12 +273,16 @@ function isValidDotGit(dir: string): boolean {
   return line.startsWith("gitdir: ") && line.length > "gitdir: ".length;
 }
 
+/** Ceiling on `.git` and `commondir` pointer files read before invoking git (paths are far smaller). */
+const MAX_GITFILE_BYTES = 64 * 1024;
+
 /**
  * The text of the regular file at `path` (a symlink to one is followed), or undefined for anything
- * else: missing, unreadable, a folder, a FIFO, a device. The open does not block and the type is
- * checked on the open descriptor, which is what is read, so a FIFO swapped in after any earlier
- * check cannot hang the lookup before git's timeout applies. A regular file is still read whole
- * and synchronously, as the walk's every stat is. No error leaves it, the close's included.
+ * else: missing, unreadable, oversized, a folder, a FIFO, a device. The open does not block and
+ * the type is checked on the open descriptor, which is what is read, so a FIFO swapped in after
+ * any earlier check cannot hang the lookup before git's timeout applies. Reads are capped at
+ * `MAX_GITFILE_BYTES` bytes so a large regular `.git` file cannot exhaust memory. No error leaves
+ * it, the close's included.
  */
 function readRegular(path: string): string | undefined {
   let fd: number;
@@ -288,7 +292,17 @@ function readRegular(path: string): string | undefined {
     return undefined;
   }
   try {
-    return fstatSync(fd).isFile() ? readFileSync(fd, "utf8") : undefined;
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > MAX_GITFILE_BYTES) return undefined;
+    const buffer = Buffer.allocUnsafe(MAX_GITFILE_BYTES + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const read = readSync(fd, buffer, offset, buffer.length - offset, null);
+      if (read === 0) break;
+      offset += read;
+    }
+    if (offset > MAX_GITFILE_BYTES) return undefined;
+    return buffer.subarray(0, offset).toString("utf8");
   } catch {
     return undefined;
   } finally {
@@ -297,6 +311,25 @@ function readRegular(path: string): string | undefined {
     } catch {
       // Nothing to answer for: the text, or undefined, is already decided.
     }
+  }
+}
+
+/**
+ * Resolves `target` relative to `base` without collapsing `..` lexically across symlinks, matching
+ * how the OS and git resolve `gitdir:` and `commondir` pointers. Falls back to lexical resolution
+ * when the target does not exist on disk.
+ */
+function followPath(base: string, target: string): string {
+  if (target === "") return safeRealpath(base);
+  const raw = isAbsolute(target)
+    ? target
+    : base.endsWith(sep)
+      ? `${base}${target}`
+      : `${base}${sep}${target}`;
+  try {
+    return realpathSync.native(raw);
+  } catch {
+    return safeRealpath(resolve(base, target));
   }
 }
 
@@ -314,8 +347,9 @@ function markerAt(dir: string): "dotgit" | "bare" | undefined {
 
 /**
  * For a folder whose `.git` is a file (a linked worktree, a submodule), the checkout that owns
- * its git directory: `gitdir:` then `commondir` followed as git follows them, cut before the first
- * `.git` component (the git directory itself when it has none). Undefined otherwise.
+ * its git directory: `gitdir:` then `commondir` followed as git follows them (resolving symlinks
+ * before `..`), cut before the first `.git` component (the git directory itself when it has none).
+ * Undefined otherwise.
  */
 function mainCheckout(dir: string): string | undefined {
   // A .git folder, or a .git that is not a readable regular file: nothing further to fence.
@@ -323,12 +357,16 @@ function mainCheckout(dir: string): string | undefined {
   if (gitfile === undefined) return undefined;
   const line = stripCrlf(gitfile);
   if (!line.startsWith("gitdir: ")) return undefined;
-  const gitdir = resolve(dir, line.slice("gitdir: ".length));
+  const rawGitdir = line.slice("gitdir: ".length);
+  if (rawGitdir.includes("\0")) return undefined;
+  const gitdir = followPath(dir, rawGitdir);
   const commondirFile = join(gitdir, "commondir");
   const commondir = readRegular(commondirFile);
   // A commondir that is there but is no readable regular file: nothing further, as before.
   if (commondir === undefined && existsSync(commondirFile)) return undefined;
-  const common = commondir === undefined ? gitdir : resolve(gitdir, stripCrlf(commondir));
+  const rawCommon = commondir === undefined ? undefined : stripCrlf(commondir);
+  if (rawCommon?.includes("\0")) return undefined;
+  const common = rawCommon === undefined ? gitdir : followPath(gitdir, rawCommon);
   const parts = safeRealpath(common).split(sep);
   const dotgit = parts.indexOf(".git");
   return dotgit < 0 ? parts.join(sep) : parts.slice(0, dotgit).join(sep) || sep;

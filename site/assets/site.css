@@ -84,6 +84,7 @@ html {
   color: var(--ink);
   font-family: var(--sans);
   font-size: 100%;
+  font-size-adjust: from-font;
   line-height: 1.55;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
@@ -149,6 +150,7 @@ pre,
 .num {
   font-family: var(--mono);
   font-stretch: 87.5%;
+  font-size-adjust: from-font;
   font-variant-numeric: tabular-nums;
 }
 code {
@@ -302,6 +304,7 @@ select {
   background: var(--ground);
   font-family: var(--mono);
   font-size: 0.875rem;
+  font-size-adjust: from-font;
 }
 .field__input:hover {
   border-color: var(--ink-2);
@@ -492,6 +495,7 @@ select {
   color: var(--ink-2);
   font-family: var(--mono);
   font-size: 0.875rem;
+  font-size-adjust: from-font;
 }
 
 .inst__read {
@@ -871,6 +875,7 @@ select {
 .er__stone {
   font-family: var(--mono);
   font-size: 0.875rem;
+  font-size-adjust: from-font;
 }
 .er__stone::before,
 .status--unsupported::before {
@@ -1074,6 +1079,7 @@ select {
   color: var(--ink);
   font-family: var(--mono);
   font-size: 0.9375rem;
+  font-size-adjust: from-font;
   text-align: end;
   white-space: nowrap;
 }

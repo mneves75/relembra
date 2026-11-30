@@ -187,7 +187,8 @@ Before publishing, check that no `refs/tags/v<version>` exists yet, peeled ref i
    makes nothing installable and needs no stored token; the job's npm provenance names the
    workflow run. If the job fails, fix the cause and re-run it; the release cannot change.
 4. Once `origin/main` is still the release commit, publish the site bound to that commit (`pages.yml`
-   fails before checkout unless `main`'s tip equals `sha`) and check that it names the whole version:
+   fails before checkout unless `GITHUB_REF` is `refs/heads/main` and `main`'s tip equals `sha`) and
+   check that it names the whole version:
 
    ```sh
    gh workflow run pages.yml --ref main -f sha=<the gated commit>

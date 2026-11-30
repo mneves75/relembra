@@ -598,6 +598,65 @@ describe("a batch read before negotiation counts against the cap only if it can 
     expect(batches).toHaveLength(1);
     expect(batches[0]?.map((r) => r.result)).toEqual([{}, {}, {}]);
   });
+
+  test("2025-03-26 batches exceeding MAX_PENDING_REQUESTS are refused with one -32600", async () => {
+    const oversized = JSON.stringify(Array.from({ length: MAX_PENDING_REQUESTS + 1 }, () => 0));
+    const huge = JSON.stringify(Array.from({ length: 1_000 }, () => 0));
+    const written = await behindHeldWrite([initialize("init", "2025-03-26"), oversized, huge]);
+    expect(written.filter(Array.isArray)).toEqual([]);
+    // biome-ignore lint/suspicious/noExplicitAny: checking JSON-RPC error envelope fields
+    const errors = (written as any[]).filter((r) => r.error?.code === -32600);
+    expect(errors).toHaveLength(2);
+    for (const err of errors) {
+      expect(err.id).toBeUndefined();
+      expect(err.error.message).toContain("batch too large");
+      expect(err.error.data).toEqual({ maxBatch: MAX_PENDING_REQUESTS });
+    }
+  });
+
+  test("2025-03-26 invalid-element batches count against unflushed backpressure", async () => {
+    const encoder = new TextEncoder();
+    const invalidBatch = `${JSON.stringify(Array.from({ length: MAX_PENDING_REQUESTS }, () => 0))}\n`;
+    let pulled = 0;
+    let releaseFirstWrite!: () => void;
+    const firstWriteHeld = new Promise<void>((resolve) => {
+      releaseFirstWrite = resolve;
+    });
+    let firstStarted!: () => void;
+    const onFirstStart = new Promise<void>((resolve) => {
+      firstStarted = resolve;
+    });
+    async function* input() {
+      yield encoder.encode(`${initialize("init", "2025-03-26")}\n`);
+      for (let i = 0; i < 10; i++) {
+        pulled++;
+        yield encoder.encode(invalidBatch);
+      }
+    }
+    let writes = 0;
+    const serving = serveMcp(
+      input(),
+      {
+        write: async () => {
+          writes++;
+          if (writes === 1) {
+            firstStarted();
+            await firstWriteHeld;
+          }
+        },
+        log: () => {},
+      },
+      host((text) => ({ allow: true, text })),
+    );
+    await onFirstStart;
+    await new Promise((r) => setTimeout(r, 30));
+    // One 64-element invalid batch saturates unflushed (64 >= MAX_PENDING_REQUESTS) and pauses
+    // reading before all 10 batches can queue.
+    expect(pulled).toBeLessThanOrEqual(2);
+    releaseFirstWrite();
+    await serving;
+    expect(writes).toBe(11);
+  });
 });
 
 const cancel = (requestId: string) =>

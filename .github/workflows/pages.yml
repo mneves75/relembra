@@ -30,6 +30,8 @@ jobs:
         env:
           EXPECTED_SHA: ${{ inputs.sha }}
         run: |
+          [ "$GITHUB_REF" = "refs/heads/main" ] ||
+            { echo "ref $GITHUB_REF is not refs/heads/main" >&2; exit 1; }
           case "$EXPECTED_SHA" in
             *[!0-9a-f]*) echo "sha must be 40 lowercase hex characters" >&2; exit 1 ;;
           esac

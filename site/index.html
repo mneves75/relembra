@@ -34,7 +34,7 @@
   </div>
 </header>
 
-<main id="main">
+<main id="main" tabindex="-1">
 
 <section class="hero" id="teste" aria-labelledby="hero-title">
   <div class="wrap">
@@ -78,7 +78,7 @@
             <button type="button" data-who="a" aria-pressed="true"><span lang="pt-BR">Agente A</span><span lang="en">Agent A</span></button>
             <button type="button" data-who="b" aria-pressed="false"><span lang="pt-BR">Agente B</span><span lang="en">Agent B</span></button>
           </div>
-          <label class="field"><span class="field__label"><span lang="pt-BR">Buscar</span><span lang="en">Search</span></span><input class="field__input" type="search" data-find maxlength="1000" autocomplete="off" spellcheck="false" value="deploy"></label>
+          <search class="field"><label class="field__label" for="find-q"><span lang="pt-BR">Buscar</span><span lang="en">Search</span></label><input class="field__input" id="find-q" type="search" data-find maxlength="1000" autocomplete="off" spellcheck="false" value="deploy"></search>
           <ul class="drawers" data-drawers></ul>
           <p class="demo__out" data-find-out aria-live="polite"></p>
           <button class="btn" type="button" data-peek><span lang="pt-BR">Tentar a gaveta do outro</span><span lang="en">Try the other drawer</span></button>
@@ -130,21 +130,21 @@
           <div class="cmd">
             <pre class="cmd__code" tabindex="0" role="group" aria-label="Comando de instalação do binário" data-label-pt="Comando de instalação do binário" data-label-en="Binary install command"><code data-copy-source>sh install.sh relembra-darwin-arm64 SHA256SUMS
 relembra init</code></pre>
-            <button class="btn cmd__copy" type="button" data-copy><span lang="pt-BR">Copiar</span><span lang="en">Copy</span></button>
+            <button class="btn cmd__copy" type="button" data-copy aria-label="Copiar comando de instalação do binário" data-label-pt="Copiar comando de instalação do binário" data-label-en="Copy binary install command"><span lang="pt-BR">Copiar</span><span lang="en">Copy</span></button>
           </div>
         </li>
         <li class="step">
           <p class="step__say"><span lang="pt-BR">O servidor MCP: registre este comando no seu cliente, aberto na pasta do projeto ou com <code>RELEMBRA_SCOPE</code>.</span><span lang="en">The MCP server: register this command with your client, started in the project's folder or with <code>RELEMBRA_SCOPE</code> set.</span></p>
           <div class="cmd">
             <pre class="cmd__code" tabindex="0" role="group" aria-label="Comando do servidor MCP" data-label-pt="Comando do servidor MCP" data-label-en="MCP server command"><code data-copy-source>relembra mcp</code></pre>
-            <button class="btn cmd__copy" type="button" data-copy><span lang="pt-BR">Copiar</span><span lang="en">Copy</span></button>
+            <button class="btn cmd__copy" type="button" data-copy aria-label="Copiar comando do servidor MCP" data-label-pt="Copiar comando do servidor MCP" data-label-en="Copy MCP server command"><span lang="pt-BR">Copiar</span><span lang="en">Copy</span></button>
           </div>
         </li>
         <li class="step">
           <p class="step__say"><span lang="pt-BR">A biblioteca, para Node 24.16+ (na linha 24) ou 26.1+, ou Bun 1.4+.</span><span lang="en">The library, for Node 24.16+ (in 24) or 26.1+, or Bun 1.4+.</span></p>
           <div class="cmd">
             <pre class="cmd__code" tabindex="0" role="group" aria-label="Comando de instalação da biblioteca" data-label-pt="Comando de instalação da biblioteca" data-label-en="Library install command"><code data-copy-source>npm i relembra@beta</code></pre>
-            <button class="btn cmd__copy" type="button" data-copy><span lang="pt-BR">Copiar</span><span lang="en">Copy</span></button>
+            <button class="btn cmd__copy" type="button" data-copy aria-label="Copiar comando de instalação da biblioteca" data-label-pt="Copiar comando de instalação da biblioteca" data-label-en="Copy library install command"><span lang="pt-BR">Copiar</span><span lang="en">Copy</span></button>
           </div>
         </li>
       </ol>
@@ -155,7 +155,7 @@ relembra init</code></pre>
       <h3 class="panel__title" id="session-title"><span lang="pt-BR">Segunda você conta. Terça ele sabe.</span><span lang="en">Tell it Monday. It knows Tuesday.</span></h3>
       <div class="cmd">
         <pre class="cmd__code" tabindex="0" role="group" aria-label="Comando que guarda um fato" data-label-pt="Comando que guarda um fato" data-label-en="Command that saves a fact"><code lang="pt-BR" data-copy-source>relembra note "As migrações rodam com bun run migrate, nunca na mão."</code><code lang="en" data-copy-source>relembra note "Migrations run with bun run migrate, never by hand."</code></pre>
-        <button class="btn cmd__copy" type="button" data-copy><span lang="pt-BR">Copiar</span><span lang="en">Copy</span></button>
+        <button class="btn cmd__copy" type="button" data-copy aria-label="Copiar comando que guarda um fato" data-label-pt="Copiar comando que guarda um fato" data-label-en="Copy command that saves a fact"><span lang="pt-BR">Copiar</span><span lang="en">Copy</span></button>
       </div>
       <pre class="cmd__out" tabindex="0" role="group" aria-label="Saída" data-label-pt="Saída" data-label-en="Output"><code data-noted-id>5349d07d-13f7-4c6e-a9f9-d1f6a5af74dc</code></pre>
       <div class="session" data-ui aria-labelledby="session-title" role="group">

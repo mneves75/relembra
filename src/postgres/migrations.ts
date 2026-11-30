@@ -1,5 +1,5 @@
 import { SchemaTooNewError } from "../errors.js";
-import type { SqlClient, SqlQuery } from "./client.js";
+import { type SqlClient, type SqlQuery, sqlState } from "./client.js";
 
 /**
  * The Postgres schema, or a table, sequence or view in it, is owned by a role `current_user` is
@@ -183,59 +183,142 @@ export async function migrate(
     if (migration.version !== index + 1) throw new Error("migration versions must be 1, 2, 3, …");
   });
   const latest = migrations.length;
-  // Verify ownership before touching schema_version so a foreign view cannot run before refusal,
-  // and re-verify after the version read in case the schema was replaced concurrently.
-  if (await checkSchemaOwnership(client, schema)) {
-    if (checked(await schemaVersion(client, schema), latest) === latest) {
-      if (!(await checkSchemaOwnership(client, schema))) throw new SchemaOwnershipError(schema);
-      return;
-    }
-  }
+  // Fast path: verify ownership while holding ACCESS SHARE on schema_version inside a READ ONLY
+  // transaction so a concurrent foreign view or foreign table can never execute before refusal.
+  const fast = await readOwnedVersion(client, schema, lockTimeoutMs);
+  if (fast !== undefined && checked(fast, latest) === latest) return;
 
   const s = quoted(schema);
-  await client.transaction(async (q) => {
-    // READ COMMITTED whatever the client's default, so the reread after the lock sees a migration
-    // another opener committed while this one waited.
-    await q.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
-    await q.query(`SET LOCAL lock_timeout = '${lockTimeoutMs}ms'`);
-    await q.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
-      `relembra migrate ${schema}`,
-    ]);
-    // Taking an advisory lock does not make the backend read catalog invalidations, so a pooled
-    // connection that had already looked the schema up still holds it as absent, and its CREATE
-    // SCHEMA IF NOT EXISTS collides with the one it waited for (23505). A relation lock does read them.
-    await q.query("LOCK TABLE pg_catalog.pg_namespace IN ACCESS SHARE MODE");
-    await q.query(`CREATE SCHEMA IF NOT EXISTS ${s}`);
-    // Re-check inside the migration lock before creating or altering any table: another role may
-    // have pre-created the schema (with USAGE+CREATE) or populated tables in it.
-    await checkSchemaOwnership(q, schema);
-    await q.query(
-      `CREATE TABLE IF NOT EXISTS ${s}.schema_version (version integer PRIMARY KEY, applied_at bigint NOT NULL)`,
-    );
-    // Another opener may have migrated between the first read and the lock.
-    const current = checked(await schemaVersion(q, schema), latest);
-    // Serialize upgrade backfills (such as v2->v3 erasure_pending) against any in-flight store
-    // transaction; rolling upgrades from already-open older handles remain out of scope.
-    if (current >= 1 && current < latest) {
-      await q.query(`SELECT id FROM ${s}.store_lock WHERE id = 1 FOR UPDATE`);
-    }
-    for (const migration of migrations.slice(current)) {
-      for (const statement of migration.statements(s)) await q.query(statement);
+  let permissionDenied: unknown;
+  try {
+    await client.transaction(async (q) => {
+      // READ COMMITTED whatever the client's default, so the reread after the lock sees a migration
+      // another opener committed while this one waited.
+      await q.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+      await q.query(`SET LOCAL lock_timeout = '${lockTimeoutMs}ms'`);
       await q.query(
-        `INSERT INTO ${s}.schema_version (version, applied_at)
-         VALUES ($1::integer, floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint)`,
-        [migration.version],
+        "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1::text, 0))",
+        [`relembra migrate ${schema}`],
       );
+      // Taking an advisory lock does not make the backend read catalog invalidations, so a pooled
+      // connection that had already looked the schema up still holds it as absent, and its CREATE
+      // SCHEMA IF NOT EXISTS collides with the one it waited for (23505). A relation lock does read them.
+      await q.query("LOCK TABLE pg_catalog.pg_namespace IN ACCESS SHARE MODE");
+      await q.query(`CREATE SCHEMA IF NOT EXISTS ${s}`);
+      // Re-check inside the migration lock before creating or altering any table: another role may
+      // have pre-created the schema (with USAGE+CREATE) or populated tables in it.
+      await checkSchemaOwnership(q, schema);
+      await q.query(
+        `CREATE TABLE IF NOT EXISTS ${s}.schema_version (version integer PRIMARY KEY, applied_at bigint NOT NULL)`,
+      );
+      // Pin schema_version before reading it so a foreign view or foreign table created between
+      // checkSchemaOwnership and CREATE TABLE IF NOT EXISTS cannot execute before refusal.
+      try {
+        await q.query(`LOCK TABLE ${s}.schema_version IN ACCESS SHARE MODE`);
+      } catch (error) {
+        const code = sqlState(error);
+        if (code === "42809") throw new SchemaOwnershipError(schema);
+        if (code === "42501") {
+          permissionDenied = error;
+          throw new PermissionDeniedDuringLock();
+        }
+        throw error;
+      }
+      if (!(await checkSchemaOwnership(q, schema))) throw new SchemaOwnershipError(schema);
+      // Another opener may have migrated between the first read and the lock.
+      const current = checked(await maxVersion(q, schema), latest);
+      // Serialize upgrade backfills (such as v2->v3 erasure_pending) against any in-flight store
+      // transaction; rolling upgrades from already-open older handles remain out of scope.
+      if (current >= 1 && current < latest) {
+        await q.query(`SELECT id FROM ${s}.store_lock WHERE id = 1 FOR UPDATE`);
+      }
+      for (const migration of migrations.slice(current)) {
+        for (const statement of migration.statements(s)) await q.query(statement);
+        await q.query(
+          `INSERT INTO ${s}.schema_version (version, applied_at)
+           VALUES ($1::integer, floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint)`,
+          [migration.version],
+        );
+      }
+      if (!(await checkSchemaOwnership(q, schema))) throw new SchemaOwnershipError(schema);
+    });
+  } catch (error) {
+    if (error instanceof PermissionDeniedDuringLock) {
+      await checkSchemaOwnership(client, schema);
+      throw permissionDenied;
     }
-  });
+    throw error;
+  }
+}
+
+class MissingVersionTable extends Error {}
+class PermissionDeniedDuringLock extends Error {}
+
+/**
+ * Reads `schema_version` only after pinning it with ACCESS SHARE inside a READ ONLY transaction
+ * and re-verifying schema/relation ownership while holding that lock. Returns `undefined` when
+ * `schema` or `schema_version` does not yet exist; throws `SchemaOwnershipError` if `schema` or
+ * any relation in it (including foreign tables or concurrently created views) is foreign.
+ */
+async function readOwnedVersion(
+  client: SqlClient,
+  schema: string,
+  lockTimeoutMs: number,
+): Promise<number | undefined> {
+  // Fast skip for schemas that do not exist yet (and immediate refusal for static foreign schemas)
+  // without consuming a transaction slot; schema_version is never touched until locked below.
+  if (!(await checkSchemaOwnership(client, schema))) return undefined;
+  let missing = false;
+  let permissionDenied: unknown;
+  try {
+    return await client.transaction(async (q) => {
+      await q.query("SET TRANSACTION READ ONLY");
+      await q.query(`SET LOCAL lock_timeout = '${lockTimeoutMs}ms'`);
+      try {
+        await q.query(`LOCK TABLE ${quoted(schema)}.schema_version IN ACCESS SHARE MODE`);
+      } catch (error) {
+        const code = sqlState(error);
+        if (code === "42P01") {
+          missing = true;
+          throw new MissingVersionTable();
+        }
+        if (code === "42809") throw new SchemaOwnershipError(schema);
+        if (code === "42501") {
+          permissionDenied = error;
+          throw new PermissionDeniedDuringLock();
+        }
+        throw error;
+      }
+      if (!(await checkSchemaOwnership(q, schema))) throw new SchemaOwnershipError(schema);
+      return await maxVersion(q, schema);
+    });
+  } catch (error) {
+    if (missing) return undefined;
+    if (error instanceof PermissionDeniedDuringLock) {
+      await checkSchemaOwnership(client, schema);
+      throw permissionDenied;
+    }
+    throw error;
+  }
+}
+
+/**
+ * The highest applied version in `schema_version`, 0 when it is empty. A caller that needs the
+ * relation to be a table, and to stay one while it reads, pins it first (readOwnedVersion).
+ */
+async function maxVersion(client: SqlQuery, schema: string): Promise<number> {
+  const [row] = await client.query<{ version: unknown }>(
+    `SELECT coalesce(max(version), 0) AS version FROM ${quoted(schema)}.schema_version`,
+  );
+  return Number(row?.version ?? 0);
 }
 
 /**
  * Returns whether `schema` exists, throwing `SchemaOwnershipError` if the namespace or any
- * relation in it (table, partitioned table, sequence, view, materialized view) is owned by a role
- * `current_user` is not a member of. Queries only `pg_catalog` in one atomic snapshot so a foreign
- * view inside `schema` can never execute before refusal; a stub client returning no rows returns
- * `false`.
+ * relation in it (table, partitioned table, sequence, view, materialized view, foreign table) is
+ * owned by a role `current_user` is not a member of. Queries only `pg_catalog` in one atomic
+ * snapshot so a foreign view inside `schema` can never execute before refusal; a stub client
+ * returning no rows returns `false`.
  */
 export async function checkSchemaOwnership(client: SqlQuery, schema: string): Promise<boolean> {
   const [row] = await client.query<{
@@ -251,14 +334,14 @@ export async function checkSchemaOwnership(client: SqlQuery, schema: string): Pr
        EXISTS (
          SELECT 1 FROM pg_catalog.pg_namespace n
          WHERE n.nspname = $1::text
-           AND pg_has_role(current_user, n.nspowner, 'MEMBER')
+           AND pg_catalog.pg_has_role(current_user, n.nspowner, 'MEMBER')
        ) AS schema_ok,
        EXISTS (
          SELECT 1 FROM pg_catalog.pg_class c
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
          WHERE n.nspname = $1::text
-           AND c.relkind IN ('r', 'p', 'S', 'v', 'm')
-           AND NOT pg_has_role(current_user, c.relowner, 'MEMBER')
+           AND c.relkind IN ('r', 'p', 'S', 'v', 'm', 'f')
+           AND NOT pg_catalog.pg_has_role(current_user, c.relowner, 'MEMBER')
        ) AS foreign_relation`,
     [schema],
   );
@@ -270,14 +353,11 @@ export async function checkSchemaOwnership(client: SqlQuery, schema: string): Pr
 /** The highest applied version of `schema`, 0 when it has no version table. */
 export async function schemaVersion(client: SqlQuery, schema: string): Promise<number> {
   const [table] = await client.query<{ found: string | null }>(
-    "SELECT to_regclass($1::text)::text AS found",
+    "SELECT pg_catalog.to_regclass($1::text)::text AS found",
     [`${quoted(schema)}.schema_version`],
   );
   if (table?.found === null || table?.found === undefined) return 0;
-  const [row] = await client.query<{ version: unknown }>(
-    `SELECT coalesce(max(version), 0) AS version FROM ${quoted(schema)}.schema_version`,
-  );
-  return Number(row?.version ?? 0);
+  return await maxVersion(client, schema);
 }
 
 /** `schema` as a quoted identifier; openPostgresStore admits no name with a `"` in it. */

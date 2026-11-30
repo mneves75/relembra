@@ -639,6 +639,47 @@ describe("site: the page", () => {
     expect(unnamed.map((el) => el.attrs.get("class"))).toEqual([]);
   });
 
+  test("every copy button is named in both languages, distinctly, and begins with its visible label", async () => {
+    const all = await elements(html);
+    const copy = all.filter((el) => el.attrs.has("data-copy"));
+    // positive control: the three commands and the note's
+    expect(copy.length).toBe(4);
+    const unnamed = copy.filter((el) => {
+      const pt = el.attrs.get("data-label-pt") ?? "";
+      const en = el.attrs.get("data-label-en") ?? "";
+      return (
+        !pt ||
+        !en ||
+        pt === en ||
+        el.attrs.get("aria-label") !== pt ||
+        // Label in Name (WCAG 2.5.3): the visible words open the accessible name.
+        !pt.startsWith("Copiar") ||
+        !en.startsWith("Copy")
+      );
+    });
+    expect(unnamed.map((el) => el.attrs.get("class"))).toEqual([]);
+    // Four commands that copy different things must not share one name.
+    expect(new Set(copy.map((el) => el.attrs.get("aria-label"))).size).toBe(copy.length);
+  });
+
+  test("the skip link's target is focusable and the search field is a named landmark", async () => {
+    const all = await elements(html);
+    const main = all.find((el) => el.tag === "main");
+    // positive control: the page has the target the skip link names
+    expect(main?.attrs.get("id")).toBe("main");
+    expect(main?.attrs.get("tabindex")).toBe("-1");
+    const search = all.find((el) => el.tag === "search");
+    expect(search).toBeDefined();
+    const input = all.find(
+      (el) => el.tag === "input" && el.parent !== -1 && el.attrs.get("type") === "search",
+    );
+    expect(input?.attrs.get("id")).toBe("find-q");
+    // The input is inside the search landmark and its label names it explicitly.
+    expect(all[input?.parent ?? -1]?.tag).toBe("search");
+    const label = all.find((el) => el.tag === "label" && el.attrs.get("for") === "find-q");
+    expect(label?.parent).toBe(search?.index);
+  });
+
   test("explains plainly without naming the method it borrows", () => {
     const page = readFileSync(join(site, "index.html"), "utf8");
     // Positive control: the "how it works" section this rule guards.

@@ -277,10 +277,12 @@
         label = t().selected;
       }
       button.textContent = label;
+      if (button.dataset.labelPt) button.setAttribute("aria-label", label);
       button.classList.add("is-done");
       window.clearTimeout(resetTimer);
       resetTimer = window.setTimeout(() => {
         button.replaceChildren(...original);
+        if (button.dataset.labelPt) applyLabels();
         button.classList.remove("is-done");
       }, 1600);
     });

@@ -394,11 +394,12 @@ function imageSchemaVersion(path: string): number {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") wal = new Uint8Array();
     else throw error;
   }
-  const image = walImage(main, wal);
-  if (image === undefined) throw new StoreUnverifiedError(path);
-  if (image.length === 0) return 0;
-  const memory = new DatabaseSync(":memory:");
+  let memory: DatabaseSync | undefined;
   try {
+    const image = walImage(main, wal);
+    if (image === undefined) throw new StoreUnverifiedError(path);
+    if (image.length === 0) return 0;
+    memory = new DatabaseSync(":memory:");
     const copy = new Uint8Array(image);
     // Header bytes 18 and 19 say WAL (2); the in-memory image has no WAL, so it reads as rollback.
     if (copy.length >= 20) copy.fill(1, 18, 20);
@@ -408,7 +409,7 @@ function imageSchemaVersion(path: string): number {
     if (error instanceof StoreUnverifiedError) throw error;
     throw new StoreUnverifiedError(path, { cause: error });
   } finally {
-    memory.close();
+    memory?.close();
   }
 }
 
