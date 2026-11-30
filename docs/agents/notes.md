@@ -5,6 +5,17 @@ Dated entries, newest first. Keep out secrets, local paths, private names and se
 the repository is public. Code and procedure live in their own files; this file holds only what
 those files cannot say: the mistake, the dead end, the thing that turned out to matter.
 
+## 2026-11-30: publishing 1.0.0-beta.14
+
+- `scripts/deploy.sh` finds the security gate record only under the running checkout's
+  `.scratch/security-gate/`, and `release-check.json` names its manifest by absolute path. When
+  the release check ran in a worktree, run `hmo` and `prd` there with a copy of the gate record,
+  and keep the release, deploy and gate directories after the worktree goes.
+- The independent acceptance took ten attempts, five of them only on the accuracy of the private
+  gate record. What converged: a verifier pass that lists every statement broader than its
+  evidence (no verdict), then a rewrite that cuts rather than explains, with a `file:line` or a
+  retained log behind each claim and every cited commit an ancestor of the candidate.
+
 ## 2026-11-29: performance hillclimb (1.0.0-beta.14)
 
 Measured with instructions retired (`/usr/bin/time -l`) and in-process CPU time, interleaved,
