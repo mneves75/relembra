@@ -25,7 +25,7 @@ and storage (an adapter). relembra enforces the rules:
 - **Measured.** An evaluation harness with leak, scope, retrieval and wake-coverage gates, plus
   controls that must fail. Results: [docs/eval/](docs/eval/).
 
-Version: 1.0.0-beta.14, a beta ([changelog](CHANGELOG.md),
+Version: 1.0.0-beta.15, a beta ([changelog](CHANGELOG.md),
 [releases](https://github.com/mneves75/relembra/releases)). Release procedure:
 [docs/RELEASE.md](docs/RELEASE.md).
 Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -245,7 +245,7 @@ has a checksum and no attestation.
 
 Before replacing an installed executable, retain a backup and its hash. Verify installed bytes
 against the release checksum and export metadata from a disposable store
-(`relembra: "1.0.0-beta.14"`); `relembra --version` prints the version the binary was built as. The [release procedure](docs/RELEASE.md) covers isolated checks and
+(`relembra: "1.0.0-beta.15"`); `relembra --version` prints the version the binary was built as. The [release procedure](docs/RELEASE.md) covers isolated checks and
 rollback without opening a live memory store. After verification, `relembra init` prints the
 session hook for your agent.
 
@@ -358,7 +358,7 @@ the library into `site/assets/relembra.js` so the page's demos run the real code
 and minifies the page's own script, `site/assets/site.js`, into `site/assets/site.min.js`, the one
 the page loads (`test/site.test.ts` fails while either output is stale). Preview it with
 `python3 -m http.server --directory site`, or open `site/index.html` directly.
-The `pages` workflow (`gh workflow run pages.yml --ref main`) publishes it to GitHub Pages with
+The `pages` workflow (`gh workflow run pages.yml --ref main -f sha=<commit>`) publishes it to GitHub Pages with
 OIDC, no stored token: `scripts/site/assemble.sh <new directory>` builds what ships from the
 commit's `site/` plus the explainer video, which is git-ignored on `main` and kept on the
 `gh-pages` branch, checked against `scripts/site/video.sha256`.

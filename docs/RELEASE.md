@@ -143,7 +143,8 @@ archive `release.yml` would refuse is caught before anything is public.
 `prd` publishes that plan and nothing else, in the order below, after rechecking every asset and
 `SHA256SUMS` against the hashes in `plan.json`, the gate record (a waiver may have expired since
 `hmo`), and that HEAD and `origin/main` are still the plan's commit; `origin/main` is checked
-again right before the Pages dispatch, which deploys `main` as the remote has it at that moment: tag
+again right before the Pages dispatch, which passes `-f sha="$head"` so `pages.yml` fails before
+checkout if `main` advanced concurrently: tag
 (annotated with the gate verdict), push the tag, draft release with every asset, download and
 check the draft's assets, read GitHub's clock (the `Date` header of `gh api -i rate_limit`; the
 runs publication starts are found from that time, so a local clock ahead of GitHub's cannot hide
@@ -185,11 +186,11 @@ Before publishing, check that no `refs/tags/v<version>` exists yet, peeled ref i
    publishing, under the dist-tag the manifest declares (`beta` for a prerelease). Staging
    makes nothing installable and needs no stored token; the job's npm provenance names the
    workflow run. If the job fails, fix the cause and re-run it; the release cannot change.
-4. Once `origin/main` is still the release commit (the dispatch deploys `main` as the remote has
-   it), publish the site and check that it names the whole version:
+4. Once `origin/main` is still the release commit, publish the site bound to that commit (`pages.yml`
+   fails before checkout unless `main`'s tip equals `sha`) and check that it names the whole version:
 
    ```sh
-   gh workflow run pages.yml --ref main
+   gh workflow run pages.yml --ref main -f sha=<the gated commit>
    ```
 
 5. Approve the staged version from a terminal; the approval asks for the owner's two-factor

@@ -3,7 +3,14 @@
 All notable changes to relembra. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## [1.0.0-beta.15] - 2026-11-30
+
+### Security
+
+- Pages deployment: `.github/workflows/pages.yml` now requires a `sha` input (40 lowercase hex
+  characters) and compares `GITHUB_SHA` against it before checkout, failing if `main` advanced
+  between the operator's check and dispatch. `scripts/deploy.sh prd` passes `-f sha="$head"` when
+  dispatching `pages.yml`.
 
 ### Documentation
 

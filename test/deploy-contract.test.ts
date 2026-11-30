@@ -393,7 +393,7 @@ describe.skipIf(NO_RELEASE_TOOLING)(
       expect(run.status).toBe(1);
       expect(run.stderr).toContain("no release.yml run for");
       expect(ghCalls(f)).not.toContainEqual("run watch  --exit-status");
-      expect(ghCalls(f)).not.toContain("workflow run pages.yml --ref main");
+      expect(ghCalls(f).some((c) => c.startsWith("workflow run pages.yml"))).toBe(false);
     });
 
     // G-6: runs are kept only from `since` on. A local clock ahead of GitHub's must not hide the
@@ -599,7 +599,7 @@ describe.skipIf(NO_RELEASE_TOOLING)(
       expect(run.status).toBe(1);
       expect(run.stderr).toContain("origin/main moved");
       expect(run.stderr).toContain("the release is live");
-      expect(ghCalls(f)).not.toContain("workflow run pages.yml --ref main");
+      expect(ghCalls(f).some((c) => c.startsWith("workflow run pages.yml"))).toBe(false);
       expect(existsSync(join(planDir(f), "published.json"))).toBe(false);
     });
 
@@ -732,3 +732,51 @@ describe("contract: ci.yml release-artifact run never installs @latest", () => {
     }
   });
 });
+
+// pages.yml deploys the tip of main at dispatch time. Unless the run is bound to the gated
+// commit, a merge between deploy.sh's origin/main check and the dispatch would publish an
+// ungated tree.
+describe.skipIf(NO_RELEASE_TOOLING)(
+  "contract: pages.yml publishes only the dispatched commit",
+  () => {
+    type Step = { uses?: string; run?: string; env?: Record<string, string> };
+    const pages = Bun.YAML.parse(
+      readFileSync(join(import.meta.dir, "..", ".github", "workflows", "pages.yml"), "utf8"),
+    ) as {
+      on: { workflow_dispatch: { inputs?: Record<string, { required?: boolean; type?: string }> } };
+      jobs: { build: { steps: Step[] }; deploy: { needs: string } };
+    };
+    const steps = pages.jobs.build.steps;
+    const guard = steps[0] as Step;
+    const SHA = "0123456789abcdef0123456789abcdef01234567";
+    const runGuard = (githubSha: string, input: string) =>
+      spawnSync("bash", ["-e", "-c", guard.run ?? "exit 0"], {
+        env: { PATH: process.env["PATH"] ?? "", GITHUB_SHA: githubSha, EXPECTED_SHA: input },
+        encoding: "utf8",
+      });
+
+    test("the dispatch requires a sha input, checked before checkout, and deploy needs the build", () => {
+      expect(pages.on.workflow_dispatch.inputs?.["sha"]).toMatchObject({
+        required: true,
+        type: "string",
+      });
+      expect(guard.uses).toBeUndefined();
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: GitHub Actions expression syntax
+      expect(guard.env?.["EXPECTED_SHA"]).toBe("${{ inputs.sha }}");
+      // The input reaches the script only through env, never interpolated into it.
+      for (const step of steps) expect(step.run ?? "").not.toContain("${{");
+      expect(steps.findIndex((s) => s.uses?.startsWith("actions/checkout@"))).toBeGreaterThan(0);
+      expect(pages.jobs.deploy.needs).toBe("build");
+    });
+
+    test("the guard passes the gated commit and fails any other or malformed one", () => {
+      expect(runGuard(SHA, SHA).status).toBe(0);
+      const other = runGuard(SHA, `${SHA.slice(0, 39)}8`);
+      expect(other.status).not.toBe(0);
+      expect(other.stdout + other.stderr).toContain("not the gated commit");
+      for (const bad of ["", SHA.slice(0, 7), SHA.toUpperCase(), `${SHA}\n`, `${SHA} `]) {
+        expect(runGuard(SHA, bad).status).not.toBe(0);
+      }
+    });
+  },
+);
