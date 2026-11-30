@@ -21,6 +21,10 @@ those files cannot say: the mistake, the dead end, the thing that turned out to 
   (150 ms for 2 000 linear scans; ~20 ms idle) took 186-448 ms at load 300-500, and tests with
   their own 5-30 s budgets time out. The same commit passes these on rerun when load drops; a
   failed attempt is not evidence of a code defect.
+- Opening a store now commits a `READ ONLY` fast-path transaction (the `schema_version` pin), so a
+  test that instruments the client's `beforeCommit`/`afterCommit` and arms it before `open` fires
+  on the migration instead of the write. Three lost-commit tests did, on hosted CI only; they now
+  arm after open. Hosted CI caught in minutes what this host's load made unreadable.
 
 ## 2026-11-30: publishing 1.0.0-beta.14
 
