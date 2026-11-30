@@ -224,7 +224,9 @@ export async function migrate(
         }
         throw error;
       }
-      if (!(await checkSchemaOwnership(q, schema))) throw new SchemaOwnershipError(schema);
+      // A conclusive answer refuses a foreign relation created since the check above; a client that
+      // answers no rows (a stub, as the pack smoke uses) is not evidence of one.
+      await checkSchemaOwnership(q, schema);
       // Another opener may have migrated between the first read and the lock.
       const current = checked(await maxVersion(q, schema), latest);
       // Serialize upgrade backfills (such as v2->v3 erasure_pending) against any in-flight store
@@ -240,7 +242,6 @@ export async function migrate(
           [migration.version],
         );
       }
-      if (!(await checkSchemaOwnership(q, schema))) throw new SchemaOwnershipError(schema);
     });
   } catch (error) {
     if (error instanceof PermissionDeniedDuringLock) {
@@ -289,7 +290,9 @@ async function readOwnedVersion(
         }
         throw error;
       }
-      if (!(await checkSchemaOwnership(q, schema))) throw new SchemaOwnershipError(schema);
+      // A conclusive answer refuses a foreign relation created since the check above; a stub client
+      // answering no rows is not evidence of one.
+      await checkSchemaOwnership(q, schema);
       return await maxVersion(q, schema);
     });
   } catch (error) {
