@@ -21,6 +21,11 @@ those files cannot say: the mistake, the dead end, the thing that turned out to 
   (150 ms for 2 000 linear scans; ~20 ms idle) took 186-448 ms at load 300-500, and tests with
   their own 5-30 s budgets time out. The same commit passes these on rerun when load drops; a
   failed attempt is not evidence of a code defect.
+- `git archive "$tree" | tar -x` under `set -o pipefail` is a race on macOS: bsdtar (3.5.3) exits
+  at the archive's end-of-file marker, and a git still writing the padding behind it dies of
+  SIGPIPE, so the pipeline reports 141 after extracting everything. `scripts/site/assemble.sh`
+  now writes the archive to its temp file and unpacks that. GNU tar reads to EOF, which is why the
+  hosted runners never saw it.
 - Opening a store now commits a `READ ONLY` fast-path transaction (the `schema_version` pin), so a
   test that instruments the client's `beforeCommit`/`afterCommit` and arms it before `open` fires
   on the migration instead of the write. Three lost-commit tests did, on hosted CI only; they now
