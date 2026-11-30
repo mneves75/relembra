@@ -3,6 +3,13 @@
 All notable changes to relembra. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Documentation
+
+- The README, `docs/ARCHITECTURE.md`, the landing page and the `relembra/pi-durable` header
+  name the pi-durable peer the package pins and tests, `1.5.2`, instead of `1.4.0`.
+
 ## [1.0.0-beta.14] - 2026-11-29
 
 Erasure accounting for the session-start hook, signed build provenance for the hosted binaries, a
