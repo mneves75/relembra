@@ -20,11 +20,12 @@ const postgres = [...TEST_FILES.scanSync(".")]
   .filter((file) => !file.split("/").includes("node_modules"))
   .filter((file) => POSTGRES.test(readFileSync(file, "utf8")))
   .sort();
-// On Windows each new store uses the system PowerShell to read and create private directories,
-// so a test that makes several stores outlasts Bun's 5 s default on a
-// loaded hosted runner. A test's own timeout still applies.
+// On Windows each new store runs the system PowerShell twice (read the folder chain, then create
+// under the lock), about 1.5 s a run under four busy workers, so a test that makes three stores
+// takes about 10 s. A slow hosted runner triples that: two main runs in November 2026 failed at
+// 20 s on such a test and on a CLI `init` in a hook. A test's own timeout still applies.
 const extra = [
-  ...(process.platform === "win32" ? ["--timeout=20000"] : []),
+  ...(process.platform === "win32" ? ["--timeout=60000"] : []),
   ...process.argv.slice(2),
 ];
 

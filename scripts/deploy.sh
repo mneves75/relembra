@@ -9,7 +9,8 @@
 # release check (the gated binary, the retained archive, the same relevant inputs, and the marker
 # scripts/check-release.sh writes last), to the hosted CI run of the push to main (every required
 # job green on this commit) and to the security gate record (pass or waived, independently accepted, no
-# expired waiver); downloads the hosted binaries and checks each against the checksum beside it;
+# expired waiver); downloads the hosted binaries and checks each against the checksum beside it
+# and its build provenance (gh attestation verify);
 # lays out the seven release assets under their release names with SHA256SUMS and the release
 # notes from CHANGELOG.md; and writes plan.json, which records every asset's sha256. It can be
 # rerun after removing that directory.
@@ -45,6 +46,10 @@ refuse() {
   echo "deploy.sh: $1" >&2
   exit 1
 }
+
+# The repository whose ci.yml must have signed every hosted binary's build provenance. A constant,
+# not origin's URL, so a fork's attestation never vouches for a release here.
+RELEASE_REPO=mneves75/relembra
 
 # Every path printed or compared is the checkout's real path; the tests resolve theirs the same way.
 root=$(git rev-parse --show-toplevel 2>/dev/null) || refuse "not in a git repository"
@@ -309,6 +314,11 @@ hmo() {
     [ -n "$expected" ] || refuse "relembra-cli-$artifact: relembra.sha256 has no entry for $file"
     [ "$(hash_of "$dir/$file")" = "$expected" ] ||
       refuse "relembra-cli-$artifact: $file does not match its relembra.sha256"
+    # Signed by ci.yml's attest job for this commit on main, on a GitHub-hosted runner.
+    gh attestation verify "$dir/$file" --repo "$RELEASE_REPO" \
+      --signer-workflow "$RELEASE_REPO/.github/workflows/ci.yml" --source-digest "$head" \
+      --source-ref refs/heads/main --deny-self-hosted-runners >/dev/null ||
+      refuse "relembra-cli-$artifact: $file has no build provenance from ci.yml at ${head:0:7} that verifies"
     if ! { cp "$dir/$file" "$plan/$release" && cmp -s "$dir/$file" "$plan/$release"; }; then
       refuse "could not copy relembra-cli-$artifact/$file"
     fi

@@ -62,7 +62,8 @@ jobs:
         run: scripts/bun-toolchain.sh "$PLATFORM" "$RUNNER_TEMP/bun" >> "$GITHUB_PATH"
       - run: bun --revision
       - run: bun install --frozen-lockfile
-      # The stable-Bun test jobs skip both (RELEMBRA_SKIP_BUILD_TOOLCHAIN): they run here.
+      # Every platform's toolchain check, once: the bun-* test jobs skip both
+      # (RELEMBRA_SKIP_BUILD_TOOLCHAIN), whether their Bun is stable or this same pinned canary.
       - name: This Bun has every build flag, and a changed cached binary is rebuilt
         run: bun test test/build-flags.test.ts test/build-cache.test.ts
       # Always built, never a cached binary, as scripts/ci.sh does.
@@ -80,6 +81,33 @@ jobs:
             bin/relembra.sha256
           if-no-files-found: error
           retention-days: 30
+
+  # Signed SLSA build provenance for every binary `cli` built, on the push to main only: the
+  # release takes its Linux and Windows binaries from that run (docs/RELEASE.md), and
+  # `gh attestation verify <file> --repo <owner>/relembra` checks one against this workflow and
+  # commit. A separate job, so the build job and pull requests never hold these write permissions;
+  # scripts/deploy.sh requires every job of the run green, this one included.
+  attest:
+    name: attest cli binaries
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: cli
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # Sigstore signing certificate
+      attestations: write # store the attestation
+      artifact-metadata: write # the artifact storage record (actions/attest README)
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: relembra-cli-*
+          path: ${{ runner.temp }}/cli
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/cli/*/relembra
+            ${{ runner.temp }}/cli/*/relembra.exe
 
   # Every test on stable Bun: the library, the CLI suite against the AOT binary from `cli`
   # (RELEMBRA_BINARY; with CI set, a missing binary fails the suite), and on Linux the Postgres
@@ -152,9 +180,10 @@ jobs:
           # Stable Bun cannot build the CLI; the cli job checks the toolchain that does.
           RELEMBRA_SKIP_BUILD_TOOLCHAIN: "1"
 
-  # The CLI suite and the library on the other release platforms, with the pinned Bun (it can
-  # build, so nothing is skipped for the toolchain). No service containers here: the Postgres
-  # tests run in bun-linux.
+  # The CLI suite and the library on the other release platforms, with the pinned Bun. Its build
+  # toolchain tests already ran in `cli` with this Bun on this platform, so they are skipped here
+  # rather than run twice (about 40 s of test time on windows-11-arm). No service containers here:
+  # the Postgres tests run in bun-linux.
   bun-native:
     name: bun (${{ matrix.os }})
     needs: cli
@@ -191,6 +220,7 @@ jobs:
       - run: bun run test:all
         env:
           RELEMBRA_BINARY: ${{ runner.temp }}/cli/${{ matrix.binary }}
+          RELEMBRA_SKIP_BUILD_TOOLCHAIN: "1"
 
   eval:
     # The release gates on the synthetic set (eval/README.md, "Gate"): exit 0 only when relembra
@@ -251,6 +281,8 @@ jobs:
       - name: Packed tarball under Bun
         run: bun scripts/pack-smoke.ts --tarball "$RUNNER_TEMP"/package/*.tgz
 
+  # Nothing is installed: test:node runs the TypeScript sources through test/sqlite-node-resolve.ts
+  # and imports only node:* modules, while `bun install` alone cost 11-37 s on these runners.
   node-windows:
     name: node (${{ matrix.os }}, ${{ matrix.node }})
     strategy:
@@ -267,14 +299,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
-      - run: bun install --frozen-lockfile
       - run: node --version
       - name: SQLite conformance and private Windows directory creation under Node
         run: npm run test:node

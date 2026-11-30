@@ -518,6 +518,7 @@ export function openDatabase(
   // Defensive mode blocks writes that can corrupt the file (writable_schema, schema_version).
   // pathToFileURL prevents raw `file:` or `:memory:` paths from bypassing the checks above.
   const db = new DatabaseSync(pathToFileURL(path).href, { defensive: true });
+  let checkingFiles = false;
   try {
     // Opening is synchronous, so SQLite's own busy handler may wait here.
     db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
@@ -542,12 +543,18 @@ export function openDatabase(
       db.exec("PRAGMA busy_timeout = 0");
     }
     // SQLite has created the -wal and -shm files by now: check them, and the store file, again.
+    checkingFiles = true;
     checkOwnerOnly(path);
     return db;
   } catch (error) {
-    // Refusing a newer schema must leave its file as it is; any other failure closes as usual.
-    if (error instanceof SchemaTooNewError) closeKeepingWal(db, path);
-    else db.close();
+    // A failed open leaves the file as it is. Not only for a newer schema seen here: a busy
+    // migrate() can follow a newer relembra's commit, made after the last version read, by a
+    // process that has gone since, and a plain close would then be the last one and checkpoint
+    // that newer WAL (docs/specs/formal/SqliteOpen.tla). The one plain close is for files that
+    // fail the owner-only check: it removes the sidecars SQLite just made with the file's loose
+    // mode, and no relembra writes a file that fails that check.
+    if (checkingFiles) db.close();
+    else closeKeepingWal(db, path);
     if (isBusy(error)) throw new StoreBusyError(busyTimeoutMs, { cause: error });
     throw error;
   }

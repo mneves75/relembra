@@ -455,6 +455,51 @@ describe("sqlite store opening", () => {
     holder.close();
   });
 
+  // docs/specs/formal/SqliteOpen.tla, NeverTouchNewer: the open is busy at migrate(), and before
+  // its handle closes, the process holding the lock (a newer relembra) commits a newer schema and
+  // goes away. A plain close is then the last one, and checkpoints that WAL into the main file.
+  test("a newer schema committed while the open waits for the migration lock is left unchanged by the busy failure", () => {
+    const path = join(dir.path, "relembra.db");
+    const old = new DatabaseSync(path);
+    old.exec("PRAGMA journal_mode = WAL");
+    migrate(old, MIGRATIONS.slice(0, MIGRATIONS.length - 1));
+    old.close();
+    chmodSync(path, 0o600);
+    const holder = new DatabaseSync(path);
+    holder.exec("BEGIN IMMEDIATE");
+    for (const file of [path, `${path}-wal`, `${path}-shm`]) chmodSync(file, 0o600);
+    const files = [path, `${path}-wal`];
+    const snapshot = () => files.map((file) => (existsSync(file) ? readFileSync(file) : null));
+
+    const exec = DatabaseSync.prototype.exec;
+    let before: ReturnType<typeof snapshot> = [];
+    DatabaseSync.prototype.exec = function (this: DatabaseSync, sql: string) {
+      if (this === holder || sql !== "BEGIN IMMEDIATE") return exec.call(this, sql);
+      try {
+        return exec.call(this, sql);
+      } catch (error) {
+        exec.call(holder, `INSERT INTO schema_version (version, applied_at) VALUES (${FUTURE}, 0)`);
+        exec.call(holder, "COMMIT");
+        holder.close();
+        before = snapshot();
+        throw error;
+      }
+    };
+    try {
+      expect(() => openSqliteStore({ path, busyTimeoutMs: 10 })).toThrow(StoreBusyError);
+    } finally {
+      DatabaseSync.prototype.exec = exec;
+      if (holder.isOpen) holder.close();
+    }
+
+    // Positive control: the newer commit sits in the WAL, uncheckpointed, when the open fails.
+    expect(before.map((bytes) => bytes !== null)).toEqual([true, true]);
+    expect(snapshot()).toEqual(before);
+    // And the next open refuses it, as it refuses any newer schema.
+    expect(() => openSqliteStore({ path, busyTimeoutMs: 10 })).toThrow(SchemaTooNewError);
+    expect(snapshot()).toEqual(before);
+  });
+
   test("a reader holding a rollback-journal store while it is switched to WAL raises StoreBusyError", async () => {
     const path = join(dir.path, "store", "relembra.db");
     await openSqliteStore({ path }).close();

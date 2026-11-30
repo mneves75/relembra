@@ -32,8 +32,12 @@ Two SIL OFL 1.1 variable fonts, self-hosted as woff2 (latin and latin-ext) in
 - **Instrument Sans** (wght 400–700, wdth 75–100): all display and text. Headings use
   `font-stretch: 85%` (h1 `clamp(2rem, 1.1rem + 3.3vw, 4rem)`, h2 `clamp(1.75rem, 1.2rem + 1.9vw,
   2.75rem)`, h3 `1.375rem` at 90%). Body is 1rem / 1.55.
-- **Martian Mono** (wght 100–800, wdth 75–112.5): real data only (bytes, ids, code, table
-  numerals), set at `font-stretch: 87.5%`. Never for prose.
+- **Martian Mono** (wght 400–800, wdth 75–112.5): real data only (bytes, ids, code, table
+  numerals), set at `font-stretch: 87.5%`. Never for prose. The page sets no weight under 400, so
+  the files drop that part of the weight axis (a quarter of their bytes), which leaves the default
+  instance and every weight from 400 up as they were:
+  `fonttools varLib.instancer <google-fonts-subset>.woff2 wght=400:800 -o <file>.woff2` (fontTools
+  4.69.1). A lighter mono weight needs the full files back.
 
 The smallest text is 14 px (`max(0.875em, 0.875rem)` on code). Numerals are tabular everywhere.
 
