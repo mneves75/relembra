@@ -277,7 +277,8 @@ function isValidDotGit(dir: string): boolean {
  * The text of the regular file at `path` (a symlink to one is followed), or undefined for anything
  * else: missing, unreadable, a folder, a FIFO, a device. The open does not block and the type is
  * checked on the open descriptor, which is what is read, so a FIFO swapped in after any earlier
- * check cannot hang the lookup before git's timeout applies.
+ * check cannot hang the lookup before git's timeout applies. A regular file is still read whole
+ * and synchronously, as the walk's every stat is. No error leaves it, the close's included.
  */
 function readRegular(path: string): string | undefined {
   let fd: number;
@@ -291,7 +292,11 @@ function readRegular(path: string): string | undefined {
   } catch {
     return undefined;
   } finally {
-    closeSync(fd);
+    try {
+      closeSync(fd);
+    } catch {
+      // Nothing to answer for: the text, or undefined, is already decided.
+    }
   }
 }
 
