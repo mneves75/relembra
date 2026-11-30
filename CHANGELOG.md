@@ -7,7 +7,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Documentation
 
-- The README, `docs/ARCHITECTURE.md` and the `relembra/pi-durable` header name the pi-durable peer
+- The README, `docs/ARCHITECTURE.md`, the landing page and the `relembra/pi-durable` header name the pi-durable peer
   the package pins and tests, `1.5.2`, instead of `1.4.0`.
 
 ## [1.0.0-beta.13] - 2026-11-26
