@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { openSqliteStore, StoreUnverifiedError } from "../src/sqlite/index.js";
 import { walImage } from "../src/sqlite/wal-image.js";
 import { tempDir } from "./sqlite-support.js";
 
@@ -106,6 +107,58 @@ describe("walImage", () => {
     bad.writeUInt32BE(s0, 24);
     bad.writeUInt32BE(s1, 28);
     expect(walImage(main, bad)).toBeUndefined();
+  });
+
+  test("an oversized sizeAfterCommit in a checksum-valid WAL is refused without RangeError", () => {
+    const page = 512;
+    const main = new Uint8Array(page);
+    const wal = new Uint8Array(WAL_HEADER + FRAME_HEADER + page);
+    const view = new DataView(wal.buffer);
+    const sum = (bytes: Uint8Array, start: [number, number]): [number, number] => {
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+      let [s0, s1] = start;
+      for (let i = 0; i + 8 <= bytes.length; i += 8) {
+        s0 = (s0 + dv.getUint32(i, false) + s1) >>> 0;
+        s1 = (s1 + dv.getUint32(i + 4, false) + s0) >>> 0;
+      }
+      return [s0, s1];
+    };
+    view.setUint32(0, 0x377f0683, false); // big-endian magic
+    view.setUint32(4, 3007000, false);
+    view.setUint32(8, page, false);
+    view.setUint32(16, 0x11223344, false);
+    view.setUint32(20, 0x55667788, false);
+    const hsum = sum(wal.subarray(0, 24), [0, 0]);
+    view.setUint32(24, hsum[0], false);
+    view.setUint32(28, hsum[1], false);
+    // Single commit frame claiming 0xffffffff pages (~2 TB).
+    view.setUint32(WAL_HEADER + 0, 1, false);
+    view.setUint32(WAL_HEADER + 4, 0xffffffff, false);
+    view.setUint32(WAL_HEADER + 8, 0x11223344, false);
+    view.setUint32(WAL_HEADER + 12, 0x55667788, false);
+    let fsum = sum(wal.subarray(WAL_HEADER, WAL_HEADER + 8), hsum);
+    fsum = sum(wal.subarray(WAL_HEADER + FRAME_HEADER), fsum);
+    view.setUint32(WAL_HEADER + 16, fsum[0], false);
+    view.setUint32(WAL_HEADER + 20, fsum[1], false);
+
+    expect(walImage(main, wal)).toBeUndefined();
+
+    const isolated = tempDir();
+    try {
+      const dbPath = join(isolated.path, "oversized.db");
+      writeFileSync(dbPath, main);
+      writeFileSync(`${dbPath}-wal`, wal);
+      if (process.platform !== "win32") {
+        chmodSync(isolated.path, 0o700);
+        chmodSync(dbPath, 0o600);
+        chmodSync(`${dbPath}-wal`, 0o600);
+      }
+      expect(() => openSqliteStore({ path: dbPath, busyTimeoutMs: 25 })).toThrow(
+        StoreUnverifiedError,
+      );
+    } finally {
+      isolated.remove();
+    }
   });
 });
 

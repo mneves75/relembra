@@ -449,7 +449,8 @@ describePostgres("postgres store: contention and transactions (IMPLEMENTATION-PL
     // looks again, B commits the same op id with the same generated memory id (and so the same
     // rolled-back seq) but other text.
     const b = relembraOver(await open(), "same");
-    let lose = true;
+    // Armed after open: opening migrates, and its read-only fast path commits before any write.
+    let lose = false;
     const a = relembraOver(
       await open({
         beforeCommit: () => {
@@ -463,6 +464,7 @@ describePostgres("postgres store: contention and transactions (IMPLEMENTATION-PL
       }),
       "same",
     );
+    lose = true;
 
     await expect(
       a.note(null, { scope: SCOPE, text: "A's text.", provenance, opId: "op-shared" }),
@@ -477,7 +479,8 @@ describePostgres("postgres store: contention and transactions (IMPLEMENTATION-PL
     // As above, but B commits the same payload, later by the database clock than A's rolled-back
     // attempt. A gets B's record (its notedAt), not its own attempt's result.
     const b = relembraOver(await open(), "same");
-    let lose = true;
+    // Armed after open, as above.
+    let lose = false;
     let attempt: number | undefined;
     const a = relembraOver(
       await open({
@@ -499,6 +502,7 @@ describePostgres("postgres store: contention and transactions (IMPLEMENTATION-PL
       }),
       "same",
     );
+    lose = true;
 
     const result = await a.note(null, {
       scope: SCOPE,
@@ -514,7 +518,8 @@ describePostgres("postgres store: contention and transactions (IMPLEMENTATION-PL
   });
 
   test("a lost commit whose memory was redacted before the store looked again reports the redaction", async () => {
-    let mode: "redact" | "lose" | undefined = "redact";
+    // Armed after open: opening migrates, and its read-only fast path commits before any write.
+    let mode: "redact" | "lose" | undefined;
     const other = relembraOver(await open(), "other");
     const a = relembraOver(
       await open({
@@ -528,6 +533,7 @@ describePostgres("postgres store: contention and transactions (IMPLEMENTATION-PL
       }),
       "red",
     );
+    mode = "redact";
 
     await expect(
       a.note(null, { scope: SCOPE, text: "Redacted soon.", provenance, opId: "op-red" }),

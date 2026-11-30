@@ -278,7 +278,17 @@ describePostgres("postgres migrations (IMPLEMENTATION-PLAN §4.5)", () => {
     await expect(refused).rejects.toBeInstanceOf(SchemaTooNewError);
     await expect(refused).rejects.toMatchObject({ found: LATEST + 1, supported: LATEST });
     expect(await tableText(admin, schema)).toBe(before);
-    expect(statements.every((s) => s.trimStart().startsWith("SELECT"))).toBe(true);
+    const isReadOnly = (s: string) => {
+      const t = s.trimStart();
+      return (
+        t === "BEGIN" ||
+        t.startsWith("SELECT") ||
+        t.startsWith("SET TRANSACTION READ ONLY") ||
+        t.startsWith("SET LOCAL lock_timeout") ||
+        /^LOCK TABLE .+ IN ACCESS SHARE MODE$/.test(t)
+      );
+    };
+    expect(statements.every(isReadOnly)).toBe(true);
     // Positive control: at the version this relembra supports, it opens.
     await admin.unsafe(`DELETE FROM ${schema}.schema_version WHERE version = ${LATEST + 1}`);
     await openPostgresStore({ client: client(), schema });
@@ -601,6 +611,154 @@ describePostgres("postgres migrations (IMPLEMENTATION-PLAN §4.5)", () => {
       }
       await admin.unsafe(`REVOKE ALL ON DATABASE "${db}" FROM "${roleA}", "${roleB}", "${shared}"`);
       await admin.unsafe(`DROP ROLE IF EXISTS "${roleA}", "${roleB}", "${shared}"`);
+    }
+  });
+
+  test("refuses a foreign table (relkind = 'f') owned by another role inside the store schema", async () => {
+    const tag = `${process.pid}_${Date.now().toString(36)}_fdw`;
+    const roleA = `relembra_fdw_a_${tag}`;
+    const roleB = `relembra_fdw_b_${tag}`;
+    const foreignTableSquat = freshSchema("squat_fdw");
+    const fdwServer = `relembra_fdw_${tag}`;
+    const asRole = (role: string): SqlClient => {
+      const inner = client();
+      return {
+        query: (text, params = []) =>
+          inner.transaction(async (tx) => {
+            await tx.query(`SET LOCAL ROLE "${role}"`);
+            return tx.query(text, params);
+          }),
+        transaction: (work) =>
+          inner.transaction(async (tx) => {
+            await tx.query(`SET LOCAL ROLE "${role}"`);
+            return work(tx);
+          }),
+      };
+    };
+    const [dbRow] = (await admin.unsafe("SELECT current_database() AS db")) as { db: string }[];
+    const db = dbRow?.db as string;
+    try {
+      await admin.unsafe(`CREATE ROLE "${roleA}" NOLOGIN`);
+      await admin.unsafe(`CREATE ROLE "${roleB}" NOLOGIN`);
+      await admin.unsafe(`GRANT CREATE ON DATABASE "${db}" TO "${roleA}", "${roleB}"`);
+      await admin.unsafe("CREATE EXTENSION IF NOT EXISTS postgres_fdw");
+      await admin.unsafe(`CREATE SERVER "${fdwServer}" FOREIGN DATA WRAPPER postgres_fdw`);
+      await admin.unsafe(`GRANT USAGE ON FOREIGN SERVER "${fdwServer}" TO "${roleA}"`);
+      await asRole(roleB).query(`CREATE SCHEMA "${foreignTableSquat}"`);
+      await admin.unsafe(`GRANT USAGE, CREATE ON SCHEMA "${foreignTableSquat}" TO "${roleA}"`);
+      await asRole(roleA).query(
+        `CREATE FOREIGN TABLE "${foreignTableSquat}".schema_version (version integer, applied_at bigint) SERVER "${fdwServer}"`,
+      );
+      await admin.unsafe(`GRANT SELECT ON "${foreignTableSquat}".schema_version TO "${roleB}"`);
+      await expect(
+        openPostgresStore({ client: asRole(roleB), schema: foreignTableSquat }),
+      ).rejects.toBeInstanceOf(SchemaOwnershipError);
+    } finally {
+      await dropSchema(admin, foreignTableSquat);
+      await admin.unsafe(`DROP SERVER IF EXISTS "${fdwServer}" CASCADE`);
+      await admin.unsafe(`REVOKE ALL ON DATABASE "${db}" FROM "${roleA}", "${roleB}"`);
+      await admin.unsafe(`DROP ROLE IF EXISTS "${roleA}", "${roleB}"`);
+    }
+  });
+
+  test("refuses a concurrently created foreign schema_version view without executing it (fast path and tx path)", async () => {
+    const tag = `${process.pid}_${Date.now().toString(36)}_race`;
+    const roleA = `relembra_race_a_${tag}`;
+    const roleB = `relembra_race_b_${tag}`;
+    const raceFast = freshSchema("squat_race_fast");
+    const raceTx = freshSchema("squat_race_tx");
+    const asRole = (role: string): SqlClient => {
+      const inner = client();
+      return {
+        query: (text, params = []) =>
+          inner.transaction(async (tx) => {
+            await tx.query(`SET LOCAL ROLE "${role}"`);
+            return tx.query(text, params);
+          }),
+        transaction: (work) =>
+          inner.transaction(async (tx) => {
+            await tx.query(`SET LOCAL ROLE "${role}"`);
+            return work(tx);
+          }),
+      };
+    };
+    const installTrapView = async (targetSchema: string, markerTable: string) => {
+      await asRole(roleA).query(
+        `CREATE FUNCTION "${targetSchema}".trap_fn() RETURNS integer LANGUAGE plpgsql AS $$
+         BEGIN
+           EXECUTE format('CREATE TABLE %I.%I (who text)', '${targetSchema}', '${markerTable}');
+           RETURN ${LATEST};
+         END; $$`,
+      );
+      await asRole(roleA).query(
+        `CREATE VIEW "${targetSchema}".schema_version AS SELECT "${targetSchema}".trap_fn() AS version`,
+      );
+      await admin.unsafe(`GRANT SELECT ON "${targetSchema}".schema_version TO "${roleB}"`);
+    };
+    const wrapAfterOwnershipCheck = (
+      base: SqlClient,
+      onNthCheck: number,
+      inject: () => Promise<void>,
+    ): SqlClient => {
+      let checks = 0;
+      const wrapQuery = (q: { query: SqlClient["query"] }) => ({
+        async query<Row>(text: string, params?: readonly unknown[]) {
+          const rows = await q.query<Row>(text, params);
+          if (text.includes("foreign_relation")) {
+            checks++;
+            if (checks === onNthCheck) await inject();
+          }
+          return rows;
+        },
+      });
+      return {
+        query: (text, params) => wrapQuery(base).query(text, params),
+        transaction: (work) => base.transaction((tx) => work(wrapQuery(tx))),
+      };
+    };
+    const [dbRow] = (await admin.unsafe("SELECT current_database() AS db")) as { db: string }[];
+    const db = dbRow?.db as string;
+    try {
+      await admin.unsafe(`CREATE ROLE "${roleA}" NOLOGIN`);
+      await admin.unsafe(`CREATE ROLE "${roleB}" NOLOGIN`);
+      await admin.unsafe(`GRANT CREATE ON DATABASE "${db}" TO "${roleA}", "${roleB}"`);
+
+      // Fast-path race: inject right after the 1st checkSchemaOwnership (before LOCK TABLE).
+      await asRole(roleB).query(`CREATE SCHEMA "${raceFast}"`);
+      await admin.unsafe(`GRANT USAGE, CREATE ON SCHEMA "${raceFast}" TO "${roleA}"`);
+      await expect(
+        openPostgresStore({
+          client: wrapAfterOwnershipCheck(asRole(roleB), 1, () =>
+            installTrapView(raceFast, "pwned_fast"),
+          ),
+          schema: raceFast,
+        }),
+      ).rejects.toBeInstanceOf(SchemaOwnershipError);
+      const [fastMarker] = (await admin.unsafe("SELECT to_regclass($1)::text AS found", [
+        `"${raceFast}".pwned_fast`,
+      ])) as { found: string | null }[];
+      expect(fastMarker?.found).toBeNull();
+
+      // Migration-tx race: inject after the 2nd checkSchemaOwnership (right before CREATE TABLE IF NOT EXISTS).
+      await asRole(roleB).query(`CREATE SCHEMA "${raceTx}"`);
+      await admin.unsafe(`GRANT USAGE, CREATE ON SCHEMA "${raceTx}" TO "${roleA}"`);
+      await expect(
+        openPostgresStore({
+          client: wrapAfterOwnershipCheck(asRole(roleB), 2, () =>
+            installTrapView(raceTx, "pwned_tx"),
+          ),
+          schema: raceTx,
+        }),
+      ).rejects.toBeInstanceOf(SchemaOwnershipError);
+      const [txMarker] = (await admin.unsafe("SELECT to_regclass($1)::text AS found", [
+        `"${raceTx}".pwned_tx`,
+      ])) as { found: string | null }[];
+      expect(txMarker?.found).toBeNull();
+    } finally {
+      await dropSchema(admin, raceFast);
+      await dropSchema(admin, raceTx);
+      await admin.unsafe(`REVOKE ALL ON DATABASE "${db}" FROM "${roleA}", "${roleB}"`);
+      await admin.unsafe(`DROP ROLE IF EXISTS "${roleA}", "${roleB}"`);
     }
   });
 });

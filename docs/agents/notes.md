@@ -5,6 +5,32 @@ Dated entries, newest first. Keep out secrets, local paths, private names and se
 the repository is public. Code and procedure live in their own files; this file holds only what
 those files cannot say: the mistake, the dead end, the thing that turned out to matter.
 
+## 2026-11-30: 1.0.0-beta.15 audit fixes
+
+- The pack step caught a `migrate` regression that the Postgres tests could not: the pack smoke
+  hands the package a client that answers every query with no rows, and `checkSchemaOwnership`
+  returns `false` for that (it throws only on a conclusive foreign answer). A new
+  `if (!(await checkSchemaOwnership(q, schema))) throw` read that `false` as foreign and refused
+  the fake host. `test/postgres-stub-client.test.ts` now pins the no-row path without Postgres, so
+  the next such regression fails in the parallel lane, not at the end of the gate.
+- `LOCK TABLE … IN ACCESS SHARE MODE` on a view, a foreign table or a sequence fails with
+  SQLSTATE 42809 on postgres:17.11 (checked directly, not inferred). That is what closes the
+  `checkSchemaOwnership`/`schemaVersion` TOCTOU: the pin refuses the swapped relation before any
+  read, so no extra ownership wrapper is needed at that point.
+- The gate's timing assertions are the first casualties of a loaded host: `guard: credentials`
+  (150 ms for 2 000 linear scans; ~20 ms idle) took 186-448 ms at load 300-500, and tests with
+  their own 5-30 s budgets time out. The same commit passes these on rerun when load drops; a
+  failed attempt is not evidence of a code defect.
+- `git archive "$tree" | tar -x` under `set -o pipefail` is a race on macOS: bsdtar (3.5.3) exits
+  at the archive's end-of-file marker, and a git still writing the padding behind it dies of
+  SIGPIPE, so the pipeline reports 141 after extracting everything. `scripts/site/assemble.sh`
+  now writes the archive to its temp file and unpacks that. GNU tar reads to EOF, which is why the
+  hosted runners never saw it.
+- Opening a store now commits a `READ ONLY` fast-path transaction (the `schema_version` pin), so a
+  test that instruments the client's `beforeCommit`/`afterCommit` and arms it before `open` fires
+  on the migration instead of the write. Three lost-commit tests did, on hosted CI only; they now
+  arm after open. Hosted CI caught in minutes what this host's load made unreadable.
+
 ## 2026-11-30: publishing 1.0.0-beta.14
 
 - `scripts/deploy.sh` finds the security gate record only under the running checkout's

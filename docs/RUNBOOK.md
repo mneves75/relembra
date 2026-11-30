@@ -24,8 +24,9 @@ from a device you trust, not the one you suspect.
      (`npm deprecate relembra@<bad> "<reason>"`), and unpublish it if npm's policy still allows
      (`npm unpublish relembra@<bad>`).
    - The site: revert the bad change on `main` through a pull request, then run
-     `gh workflow run pages.yml --ref main`, which deploys `main`'s `site/`. Run it on `main` only:
-     commits older than the workflow do not have it.
+     `gh workflow run pages.yml --ref main -f sha=<the reverted main commit>`, which verifies that
+     `main`'s tip equals `sha` before checkout and deploys that commit's `site/`. Run it on `main`
+     only: commits older than the workflow do not have it.
 4. If users installed something bad, publish a GitHub security advisory saying which versions,
    what they did, and what to do.
 

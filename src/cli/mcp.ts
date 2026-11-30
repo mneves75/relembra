@@ -476,6 +476,8 @@ type BatchElement =
 
 interface Batch {
   readonly elements: BatchElement[];
+  weight: number;
+  tooLarge?: boolean;
 }
 
 function cancellationKey(method: string, params: unknown): string | undefined {
@@ -691,8 +693,8 @@ export async function serveMcp(
       closed = true;
     }
   };
-  const markFlushed = () => {
-    unflushed--;
+  const markFlushed = (weight = 1) => {
+    unflushed -= weight;
     const resolve = flushed;
     flushed = undefined;
     resolve?.();
@@ -700,7 +702,7 @@ export async function serveMcp(
   /** An answer that runs no request (a malformed line, an overload): written at once. */
   const reply = (message: Json) => {
     unflushed++;
-    void write(message).finally(markFlushed);
+    void write(message).finally(() => markFlushed(1));
   };
   const untilFlushed = async (below: number) => {
     while (unflushed >= below) {
@@ -766,6 +768,14 @@ export async function serveMcp(
       for (const element of elements) {
         if ("request" in element) settle(element.request.key);
       }
+      if (legacyVersion === "2025-03-26" && batch.tooLarge) {
+        await write(
+          errorResponse(undefined, INVALID_REQUEST, "Invalid request: batch too large", {
+            maxBatch: MAX_PENDING_REQUESTS,
+          }),
+        );
+        return;
+      }
       await write(errorResponse(undefined, INVALID_REQUEST, "Invalid request"));
       return;
     }
@@ -793,7 +803,7 @@ export async function serveMcp(
       }
       if ("elements" in request) {
         await runBatch(request);
-        markFlushed();
+        markFlushed(request.weight);
         continue;
       }
       const response = await runRequest(request);
@@ -823,7 +833,7 @@ export async function serveMcp(
       return;
     }
     if (Array.isArray(message)) {
-      const batch: Batch = { elements: [] };
+      const batch: Batch = { elements: [], weight: 1 };
       // A line known to be ineligible must not consume request slots. Before negotiation, the
       // revision is set by the first queued initialize that will negotiate (one with a non-string
       // protocolVersion is refused and sets nothing, one already cancelled is dropped unrun; any
@@ -839,28 +849,38 @@ export async function serveMcp(
         legacyVersion === "2025-03-26" ||
         (legacyVersion === undefined && upcoming === "2025-03-26");
       if (mayAccept) {
-        // Snapshot keys already pending before this batch so notifications/cancelled inside the
-        // batch can cancel earlier queued or running requests without prematurely cancelling a
-        // later request in the same batch.
-        const priorPending = new Set(pendingByKey.keys());
-        for (const element of message) {
-          const response = triage(element, batch);
-          if (response !== undefined) batch.elements.push({ response });
-        }
-        // Only cancel eagerly once 2025-03-26 is negotiated; if a queued initialize has not run
-        // yet, defer to the worker so a rejected batch cannot cancel earlier work.
-        if (legacyVersion === "2025-03-26") {
-          for (const element of batch.elements) {
-            if (!("notification" in element)) continue;
-            const key = cancellationKey(element.notification.method, element.notification.params);
-            if (key !== undefined && priorPending.has(key)) {
-              notify(element.notification.method, element.notification.params);
+        if (message.length > MAX_PENDING_REQUESTS) {
+          batch.tooLarge = true;
+        } else {
+          // Snapshot keys already pending before this batch so notifications/cancelled inside the
+          // batch can cancel earlier queued or running requests without prematurely cancelling a
+          // later request in the same batch.
+          const priorPending = new Set(pendingByKey.keys());
+          for (const element of message) {
+            const response = triage(element, batch);
+            if (response !== undefined) batch.elements.push({ response });
+          }
+          // Count non-request elements (immediate errors and notifications) against unflushed so
+          // a stalled client cannot queue 64x64 unthrottled error objects.
+          batch.weight = Math.max(
+            1,
+            batch.elements.filter((element) => !("request" in element)).length,
+          );
+          // Only cancel eagerly once 2025-03-26 is negotiated; if a queued initialize has not run
+          // yet, defer to the worker so a rejected batch cannot cancel earlier work.
+          if (legacyVersion === "2025-03-26") {
+            for (const element of batch.elements) {
+              if (!("notification" in element)) continue;
+              const key = cancellationKey(element.notification.method, element.notification.params);
+              if (key !== undefined && priorPending.has(key)) {
+                notify(element.notification.method, element.notification.params);
+              }
             }
           }
         }
       }
       // Count even a notification-only or invalid batch line until the worker handles it.
-      unflushed++;
+      unflushed += batch.weight;
       enqueue(batch);
       return;
     }

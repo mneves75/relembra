@@ -3,7 +3,48 @@
 All notable changes to relembra. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## [1.0.0-beta.15] - 2026-11-30
+
+### Security
+
+- Postgres migrations (`src/postgres/migrations.ts`):
+  - `checkSchemaOwnership` now includes foreign tables (`relkind = 'f'`) alongside tables,
+    partitioned tables, sequences, views and materialized views, closing a multi-role bypass where a
+    role with `CREATE` on the store schema could pre-create `postgres_fdw` foreign tables without
+    triggering `SchemaOwnershipError`.
+  - `migrate` now locks `schema_version` (`LOCK TABLE … IN ACCESS SHARE MODE`) inside a `READ ONLY`
+    fast-path transaction and inside the migration transaction before re-checking ownership and
+    querying `schema_version`, and maps SQLSTATE `42809` (`wrong_object_type`) to
+    `SchemaOwnershipError`. A concurrent foreign view created after the initial ownership check can
+    no longer execute before refusal.
+- CLI scope (`src/cli/scope.ts`): `mainCheckout` now canonicalizes `gitdir:` and `commondir`
+  targets through the OS (`realpathSync.native`) before resolving `..`, preventing a linked
+  worktree whose `gitdir:` traverses a symlink from escaping the `hostGit` PATH fence for the main
+  checkout. `readRegular` now caps `.git` and `commondir` reads at 64 KiB.
+- MCP stdio server (`src/cli/mcp.ts`): legacy `2025-03-26` JSON-RPC batch arrays exceeding
+  `MAX_PENDING_REQUESTS` (64) are now refused with a single `-32600` (`Invalid request: batch too
+  large`) response instead of amplifying up to 1 MiB of compact elements, and non-request batch
+  elements (immediate errors and notifications) now count against `unflushed` backpressure.
+- SQLite WAL recovery (`src/sqlite/wal-image.ts`, `src/sqlite/database.ts`): `walImage` now bounds
+  `committedSize` against `ceil(main.length / pageSize) + committedFrames + 1` in two linear passes
+  (eliminating unbounded `Uint8Array` allocations and the per-commit `Map` clones), and
+  `imageSchemaVersion` wraps `walImage` inside its `try/catch` so malformed WAL images always fail
+  closed with `StoreUnverifiedError` rather than an uncaught `RangeError`.
+- Pages deployment (`.github/workflows/pages.yml`, `scripts/deploy.sh`): `pages.yml` now requires a
+  `sha` input (40 lowercase hex characters) and verifies both `GITHUB_REF = refs/heads/main` and
+  `GITHUB_SHA = inputs.sha` before checkout, failing if dispatched off `main` or if `main` advanced
+  between the operator's check and dispatch. `scripts/deploy.sh prd` passes `-f sha="$head"`.
+- Audit: recorded the six-phase source security audit (13 coverage units, 5 confirmed + 1
+  needs-validation, all 6 fixed in this release) in `docs/security/AUDIT-2026-11.md`.
+
+### Changed
+
+- Landing page (`site/`): improved accessibility and visual stability without changing the
+  Instrumento design or first-load byte budget — added `tabindex="-1"` on `<main>`, wrapped the
+  scope demo search input in a `<search>` landmark with explicit `<label for="find-q">`, gave all
+  four copy buttons distinct bilingual `aria-label`s that begin with the visible label, and added
+  `font-size-adjust: from-font` on the root and every monospace context (not inherited by them from
+  the sans stack) to reduce fallback-font swap shift.
 
 ### Documentation
 
