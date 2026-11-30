@@ -6,8 +6,9 @@ landing page (`CHANGELOG.md`). The export format, the SQLite and Postgres schema
 codes are unchanged from 1.0.0-beta.14.
 
 **Status: interim.** The candidate is committed; its focused checks, the full local gate and
-hosted CI pass. The strict latency benchmark has not run on `377a186` (see [Open](#open)); this
-machine ran at one-minute load averages of 280-990 for most of the session.
+hosted CI pass. The strict latency benchmark ran and missed its budget on this host, which carried
+one-minute load averages of 280-990 from other sessions' fleets for the whole session (see
+[Open](#open)).
 
 This record states what was observed; anything not observed is listed as open. Paths are relative
 to the checkout that ran the checks.
@@ -95,6 +96,20 @@ then redacted a memory that had not been written yet and got `MemoryNotFoundErro
 those hooks after the store opens, keeping the scenario and its positive controls. Rerun:
 `test/postgres-store.test.ts` against `postgres:17.11`, 21 pass, 0 fail.
 
+## Release check (`scripts/check-release.sh`)
+
+Run in `.scratch/release/release-20261130-194538-Gkh339/` on `0ac0315` (the docs commit; the input
+digest `e1ced26c…` is the same as `377a186`):
+
+- **Gate:** pass, 421 s, 13/13 required steps exit 0, manifest sha256
+  `c9508e16221ac169c4646b4f0c613db3d948828692a9581074ff51a1fedee264` (pinned by the wrapper).
+- **Benchmark:** FAIL. Raw nearest-rank warm find p95 was **76.49 ms on Bun** and **123.19 ms on
+  Node**, over the 50 ms budget, with the host's one-minute load averages at 406.99 / 386.41 /
+  383.19 before the run. The previous release measured 3.09 ms (Bun) and 18.51 ms (Node) on this
+  machine at load 11.53. The benchmark's contract is an idle host; nothing in this run's samples
+  bounds the code to a regression, and nothing here proves it fast either. The record of that run
+  is kept; a rerun on an idle host is open.
+
 ## Hosted CI
 
 Run `46521893444` (push of `f37d9ef` to the pull request): **26 checks pass**, `attest cli
@@ -105,8 +120,8 @@ eval, gitleaks, SBOM, zizmor and CodeQL.
 
 ## Open
 
-- `scripts/check-release.sh` on `377a186`: the gate plus the strict latency benchmark (raw warm
-  find p95 <=50 ms on Bun and Node, rebuild determinism, read integrity), which needs an idle host.
+- The strict latency benchmark (raw warm find p95 <=50 ms on Bun and Node, rebuild determinism,
+  read integrity) on an idle host: measured at 76.49 ms / 123.19 ms under load, so not accepted.
 - Hosted CI on the release commit (the push to `main` after the merge, which also runs `attest`
   and produces the binaries the release ships); the pull request's run on `f37d9ef` is green,
   but local evidence attests only this platform.
