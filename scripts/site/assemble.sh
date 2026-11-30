@@ -71,6 +71,9 @@ fi
 [ "$missing" -eq 0 ] || exit 1
 
 mkdir -p "$out"
-git archive "$tree" | tar -x -C "$out"
+# Through a file, not a pipe: bsdtar exits at the archive's end-of-file marker, and a git still
+# writing the padding behind it dies of SIGPIPE, which `pipefail` turns into a failed release.
+git archive --format=tar "$tree" >"$tmpdir/site.tar"
+tar -xf "$tmpdir/site.tar" -C "$out"
 echo "site from $source_sha (tree $tree) in $out:"
 git ls-tree -r -l "$tree" | awk '{ printf "  %10d  %s\n", $4, $5 }'
