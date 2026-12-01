@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { ScopeDeniedError, type Store } from "relembra";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { createRelembra, ScopeDeniedError, type Store } from "relembra";
+import { openSqliteStore } from "relembra/sqlite";
 import { createMemoryStore } from "../src/testing/memory-store.js";
 import { at, OTHER_SCOPE, openRendering, parseRendering, SCOPE } from "./render-support.js";
+import { tempDir } from "./sqlite-support.js";
+import { provenance } from "./support.js";
 
 const line = (id: string, n: number, trust: string, text: string, scope = SCOPE) =>
   `<memory id="${id}" scope="${scope}" rev="1" at="${at(n)}" trust="${trust}">${text}</memory>`;
@@ -116,5 +121,104 @@ describe("wake composition", () => {
     const { relembra } = openRendering({ store: createMemoryStore() });
 
     expect((await relembra.wake("reader")).text).toBe("<wake>\n</wake>");
+  });
+});
+
+describe("wakeCandidates fast path parity", () => {
+  test("matches full-scan wake with pinned, summaries, old covered sources, untrusted flood, multi-scope, and out-of-order seq", async () => {
+    const dir = tempDir();
+    const dbPath = join(dir.path, "relembra.db");
+    const store = openSqliteStore({ path: dbPath });
+    try {
+      let tick = 0;
+      const principal = {
+        id: "owner",
+        readable: [SCOPE, OTHER_SCOPE],
+        writable: [SCOPE, OTHER_SCOPE],
+        promotable: [],
+        pinnable: [SCOPE, OTHER_SCOPE],
+        owned: [SCOPE, OTHER_SCOPE],
+        trustCeiling: "owner" as const,
+      };
+      const relembra = createRelembra({
+        store,
+        policy: () => principal,
+        clock: { now: () => ++tick },
+      });
+      const first = await relembra.note(
+        {},
+        { scope: SCOPE, text: "Oldest covered fact.", provenance },
+      );
+      const second = await relembra.note(
+        {},
+        {
+          scope: SCOPE,
+          text: "Early pinned rule.",
+          pinned: true,
+          provenance: { ...provenance, trust: "owner" },
+        },
+      );
+      await relembra.submitSummary(
+        {},
+        {
+          scope: SCOPE,
+          sources: [{ memoryId: first.id, revision: 1 }],
+          text: "Summary of old fact.",
+          provenance,
+        },
+      );
+      for (let i = 1; i <= 90; i++) {
+        await relembra.note(
+          {},
+          {
+            scope: i % 3 === 0 ? OTHER_SCOPE : SCOPE,
+            text: `Fact ${i}`,
+            provenance: { ...provenance, trust: i > 70 ? "untrusted" : "agent" },
+          },
+        );
+      }
+      // Update the earliest memory's seq out of position order via putMemory.
+      await store.transaction((tx) =>
+        tx.putMemory({ ...first, seq: 999, revision: { ...first.revision, number: 2 } }),
+      );
+      const fallbackStore: Store = {
+        transaction: (work) => store.transaction(work),
+        recall: (q) => store.recall(q),
+        liveMemories: (q) => store.liveMemories(q),
+        findByTerms: (q) => store.findByTerms(q),
+        erasures: () => store.erasures(),
+        settlements: () => store.settlements(),
+        pendingErasures: (q) => store.pendingErasures(q),
+        pendingErasureCount: () => store.pendingErasureCount(),
+        recordExposure: (e) => store.recordExposure(e),
+        events: (q) => store.events(q),
+      };
+      const fallback = createRelembra({ store: fallbackStore, policy: () => principal });
+
+      for (const budgetBytes of [250, 900, 9_500]) {
+        expect(await relembra.wake({}, { budgetBytes })).toEqual(
+          await fallback.wake({}, { budgetBytes }),
+        );
+        expect(await relembra.wake({}, { scope: SCOPE, budgetBytes })).toEqual(
+          await fallback.wake({}, { scope: SCOPE, budgetBytes }),
+        );
+      }
+      expect(second.pinned).toBe(true);
+
+      // Corrupt metadata beyond budget is still refused with TypeError.
+      await store.close();
+      const raw = new DatabaseSync(dbPath);
+      raw.prepare("UPDATE memories SET revision_number = 0 WHERE id = ?").run(first.id);
+      raw.close();
+      const reopened = openSqliteStore({ path: dbPath });
+      try {
+        const broken = createRelembra({ store: reopened, policy: () => principal });
+        await expect(broken.wake({}, { budgetBytes: 250 })).rejects.toThrow(TypeError);
+      } finally {
+        await reopened.close();
+      }
+    } finally {
+      dir.remove();
+    }
   });
 });
