@@ -142,6 +142,12 @@ export interface StoreLiveQuery {
   readonly scopes: readonly Scope[];
 }
 
+/** What wakeCandidates reads: enough live memories to cover `maxEntries` rendered entries. */
+export interface StoreWakeQuery {
+  readonly scopes: readonly Scope[];
+  readonly maxEntries: number;
+}
+
 /**
  * How often a term occurs in one memory's tokens: counting every token (`all`), and counting
  * only the tokens that are not stop words (`kept`). The ranker uses `kept`, or `all` for a query
@@ -189,6 +195,14 @@ export interface StoreFindQuery {
    * store calls it once, inside the same read snapshot as the index read and the load.
    */
   readonly choose: (index: TermIndexRead) => readonly MemoryId[];
+}
+
+/** What find and brief read when a store supports top-K indexed scoring in one snapshot. */
+export interface StoreFindTopQuery {
+  readonly scopes: readonly Scope[];
+  readonly terms: readonly QueryTerm[];
+  readonly keepStopWords: boolean;
+  readonly limit: number;
 }
 
 /** The writes available inside one store transaction. */
@@ -281,6 +295,18 @@ export interface Store {
    */
   liveMemories(query: StoreLiveQuery): Promise<readonly Memory[]>;
   /**
+   * Returns every live summary (`sources !== undefined`) in `query.scopes`, filtered by scope in
+   * the read itself. Optional: stores that omit it fall back to `liveMemories`.
+   */
+  liveSummaries?(query: StoreLiveQuery): Promise<readonly Memory[]>;
+  /**
+   * Returns a superset of the first `query.maxEntries` memories in `wakeOrder` over
+   * `query.scopes` (all pinned memories, all live summaries and their live sources, and the newest
+   * memories), or `undefined` when metadata validation fails or the candidate window cannot bound
+   * the budget without reading everything (so the caller falls back to `liveMemories`).
+   */
+  wakeCandidates?(query: StoreWakeQuery): Promise<readonly Memory[] | undefined>;
+  /**
    * Find's read, from one consistent snapshot: the term index over the live memories in
    * `query.scopes` for `query.terms` (TermIndexRead), handed to `query.choose`, then the memories
    * it chose, in its order. Only live memories in `query.scopes` are ever returned.
@@ -291,6 +317,14 @@ export interface Store {
    * behind, in the index or in the store's files.
    */
   findByTerms(query: StoreFindQuery): Promise<readonly Memory[]>;
+  /**
+   * Optional fast path for `find` and `brief`: scores `query.terms` over `query.scopes` inside one
+   * snapshot and returns up to `query.limit` `{ memory, score }` results in ranked order. Stores
+   * that omit it fall back to `findByTerms`.
+   */
+  findTopByTerms?(
+    query: StoreFindTopQuery,
+  ): Promise<readonly { readonly memory: Memory; readonly score: number }[]>;
   /** Every committed outbox row, in seq order. */
   erasures(): Promise<readonly ErasureWork[]>;
   /** Every committed carrier outcome (StoreTransaction.settle), in any order. */
