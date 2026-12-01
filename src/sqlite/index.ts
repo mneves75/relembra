@@ -640,9 +640,14 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
   const selectTombstone = db.prepare("SELECT id, scope, seq FROM tombstones WHERE id = ?");
   const selectDerived = db.prepare(`
     SELECT id FROM memories
-    WHERE (sources IS NOT NULL
-        AND EXISTS (SELECT 1 FROM json_each(memories.sources) WHERE json_extract(value, '$.memoryId') = ?1))
-      OR (origin IS NOT NULL AND json_extract(origin, '$.memoryId') = ?1)
+    WHERE position IN (
+      SELECT position FROM memories
+      WHERE sources IS NOT NULL
+        AND EXISTS (SELECT 1 FROM json_each(memories.sources) WHERE json_extract(value, '$.memoryId') = ?1)
+      UNION
+      SELECT position FROM memories
+      WHERE origin IS NOT NULL AND json_extract(origin, '$.memoryId') = ?1
+    )
     ORDER BY position
   `);
   const selectExpiring = db.prepare(
