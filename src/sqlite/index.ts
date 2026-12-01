@@ -131,6 +131,8 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
     selectCheckpoint,
     upsertCheckpoint,
     selectLive,
+    selectLiveSummaries,
+    selectLiveSummariesOne,
   } = prepared;
 
   // One handle runs one thing at a time: a transaction's work can await, and anything else on
@@ -415,6 +417,21 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
       );
     },
 
+    liveSummaries({ scopes }) {
+      if (scopes.length === 0) return Promise.resolve([]);
+      const unique = scopes.length === 1 ? scopes : [...new Set(scopes)];
+      const single = unique.length === 1 ? unique[0] : undefined;
+      return enqueue(() =>
+        withBusyRetry(busyTimeoutMs, () =>
+          (
+            (single !== undefined
+              ? selectLiveSummariesOne.all(single)
+              : selectLiveSummaries.all(JSON.stringify(unique))) as unknown as MemoryRow[]
+          ).map(memoryFromRow),
+        ),
+      );
+    },
+
     findByTerms({ scopes, terms: queryTerms, choose }) {
       const unique = [...new Set(scopes)];
       return enqueue(() =>
@@ -591,6 +608,16 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
     FROM memories
     WHERE scope IN (SELECT value FROM json_each(?)) AND status = 'live'
   `);
+  const selectLiveSummaries = db.prepare(`
+    SELECT ${MEMORY_COLUMNS}
+    FROM memories
+    WHERE scope IN (SELECT value FROM json_each(?)) AND status = 'live' AND sources IS NOT NULL
+  `);
+  const selectLiveSummariesOne = db.prepare(`
+    SELECT ${MEMORY_COLUMNS}
+    FROM memories
+    WHERE scope = ? AND status = 'live' AND sources IS NOT NULL
+  `);
   return {
     insertEvent,
     upsertMemory,
@@ -631,6 +658,8 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
     selectCheckpoint,
     upsertCheckpoint,
     selectLive,
+    selectLiveSummaries,
+    selectLiveSummariesOne,
   };
 }
 

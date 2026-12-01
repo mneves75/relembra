@@ -428,6 +428,18 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
       return rows.map(memoryFromRow);
     },
 
+    async liveSummaries({ scopes }) {
+      if (scopes.length === 0) return [];
+      const rows = await client.query<MemoryRow>(
+        `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
+         WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+           AND status = 'live'
+           AND sources IS NOT NULL`,
+        [JSON.stringify(scopes)],
+      );
+      return rows.map(memoryFromRow);
+    },
+
     async findByTerms({ scopes, terms, choose }) {
       const unique = [...new Set(scopes)];
       const { chosen, rows } = await snapshot(async (q) => {

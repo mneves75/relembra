@@ -281,6 +281,11 @@ export interface Store {
    */
   liveMemories(query: StoreLiveQuery): Promise<readonly Memory[]>;
   /**
+   * Returns every live summary (`sources !== undefined`) in `query.scopes`, filtered by scope in
+   * the read itself. Optional: stores that omit it fall back to `liveMemories`.
+   */
+  liveSummaries?(query: StoreLiveQuery): Promise<readonly Memory[]>;
+  /**
    * Find's read, from one consistent snapshot: the term index over the live memories in
    * `query.scopes` for `query.terms` (TermIndexRead), handed to `query.choose`, then the memories
    * it chose, in its order. Only live memories in `query.scopes` are ever returned.

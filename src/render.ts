@@ -219,6 +219,9 @@ export function indexEntry(memory: Memory): Entry {
   return { line: `<index id="${escapeText(memory.id)}"/>` };
 }
 
+/** The fewest UTF-8 bytes a rendered `<memory ...></memory>` entry plus its newline can take. */
+export const MIN_MEMORY_LINE_BYTES = 87;
+
 export function frameBytes(kind: RenderingKind): number {
   return utf8Bytes(frame(kind, []));
 }
