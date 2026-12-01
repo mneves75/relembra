@@ -144,9 +144,11 @@ describe("site: the browser bundle", () => {
     // the page loads the minified stylesheet, never the source beside it
     expect(html).toContain('<link rel="stylesheet" href="assets/site.min.css">');
     expect(html).not.toContain('href="assets/site.css"');
-    // CSS escape terminators and comment token boundaries stay intact (SITE-BUILD-01).
+    // CSS escape terminators, escaped combinators, and comment token boundaries stay intact (SITE-BUILD-01).
     expect(minifyCss(".\\31  span { color: red; }")).toBe(".\\31  span{color:red}");
     expect(minifyCss("body { font-family: foo/*c*/bar; }")).toBe("body{font-family:foo bar}");
+    expect(minifyCss("a/**/.b { color: red; }")).toBe("a.b{color:red}");
+    expect(minifyCss(".a\\> .b { color: red; }")).toBe(".a\\> .b{color:red}");
   });
 
   test("runs the library with browser globals only", async () => {

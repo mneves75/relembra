@@ -196,8 +196,10 @@ export async function migrate(
       switch (phase) {
         case "acquiring_lock":
           // READ COMMITTED whatever the client's default, so the reread after the lock sees a migration
-          // another opener committed while this one waited.
+          // another opener committed while this one waited. Pin search_path to pg_catalog so no
+          // user-writable schema can hijack operators or built-in functions.
           await q.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+          await q.query("SET LOCAL search_path = pg_catalog");
           await q.query(`SET LOCAL lock_timeout = '${lockTimeoutMs}ms'`);
           await q.query(
             "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1::text, 0::bigint))",
@@ -245,7 +247,7 @@ async function applyPendingMigrations(
     for (const statement of migration.statements(s)) await q.query(statement);
     await q.query(
       `INSERT INTO ${s}.schema_version (version, applied_at)
-       VALUES ($1::integer, pg_catalog.floor(extract(epoch FROM pg_catalog.clock_timestamp()) * 1000)::bigint)`,
+       VALUES ($1::integer, pg_catalog.floor(extract(epoch FROM pg_catalog.clock_timestamp()) OPERATOR(pg_catalog.*) 1000::numeric)::bigint)`,
       [migration.version],
     );
   }
@@ -336,7 +338,7 @@ async function lockedSchemaVersion(q: SqlQuery, schema: string): Promise<number>
     throw new SchemaOwnershipError(schema);
   }
   const [row] = await q.query<{ version: unknown }>(
-    `SELECT coalesce(max(version), 0) AS version FROM ${quoted(schema)}.schema_version`,
+    `SELECT coalesce(pg_catalog.max(version), 0) AS version FROM ${quoted(schema)}.schema_version`,
   );
   return Number(row?.version ?? 0);
 }
@@ -347,7 +349,7 @@ export async function schemaVersion(client: SqlQuery, schema: string): Promise<n
   if (rel === undefined) return 0;
   if (rel.relkind !== "r" || !rel.owned) throw new SchemaOwnershipError(schema);
   const [row] = await client.query<{ version: unknown }>(
-    `SELECT coalesce(max(version), 0) AS version FROM ${quoted(schema)}.schema_version`,
+    `SELECT coalesce(pg_catalog.max(version), 0) AS version FROM ${quoted(schema)}.schema_version`,
   );
   return Number(row?.version ?? 0);
 }

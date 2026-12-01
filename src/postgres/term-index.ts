@@ -86,9 +86,9 @@ export async function readIndex(
   terms: readonly QueryTerm[],
 ): Promise<TermIndexRead> {
   const [statistics] = await q.query<Record<"memories" | "length_all" | "length_kept", unknown>>(
-    `SELECT coalesce(sum(memories), 0) AS memories,
-            coalesce(sum(length_all), 0) AS length_all,
-            coalesce(sum(length_kept), 0) AS length_kept
+    `SELECT coalesce(pg_catalog.sum(memories), 0) AS memories,
+            coalesce(pg_catalog.sum(length_all), 0) AS length_all,
+            coalesce(pg_catalog.sum(length_kept), 0) AS length_kept
      FROM ${s}.term_scopes WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))`,
     [JSON.stringify(scopes)],
   );

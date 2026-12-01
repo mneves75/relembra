@@ -145,6 +145,7 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
       // before the lock wait, and locking an unchanged row does not refresh it, so a fence a
       // takeover advanced meanwhile would read as it was.
       await q.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+      await q.query("SET LOCAL search_path = pg_catalog");
       await q.query(`SET LOCAL lock_timeout = '${lockTimeoutMs}ms'`);
       await q.query(`SELECT id FROM ${s}.store_lock WHERE id = 1 FOR UPDATE`);
       let open = true;
@@ -161,14 +162,14 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
       const tx: StoreTransaction = {
         async now() {
           const [row] = await use().query<{ now: unknown }>(
-            "SELECT pg_catalog.floor(extract(epoch FROM pg_catalog.clock_timestamp()) * 1000)::bigint AS now",
+            "SELECT pg_catalog.floor(extract(epoch FROM pg_catalog.clock_timestamp()) OPERATOR(pg_catalog.*) 1000::numeric)::bigint AS now",
           );
           return Number(row?.now);
         },
         async append(event) {
           const [row] = await write().query<{ seq: unknown }>(
             `INSERT INTO ${s}.events (seq, kind, memory_id, scope, body)
-             SELECT coalesce(max(seq), 0) + 1, $1::text, $2::text, $3::text, $4::text FROM ${s}.events
+             SELECT coalesce(pg_catalog.max(seq), 0) + 1, $1::text, $2::text, $3::text, $4::text FROM ${s}.events
              RETURNING seq`,
             [event.kind, event.memoryId, event.scope, JSON.stringify(event)],
           );
@@ -378,6 +379,7 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
   const snapshot = <T>(read: (q: SqlQuery) => Promise<T>) =>
     client.transaction(async (q) => {
       await q.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+      await q.query("SET LOCAL search_path = pg_catalog");
       return read(q);
     });
 
@@ -444,8 +446,8 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
            WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
              AND status = 'live'
              AND id IN (SELECT pg_catalog.jsonb_array_elements_text($2::text::jsonb))
-             AND (char_length(id) = 0 OR pg_catalog.octet_length(id) > 128
-               OR char_length(scope) = 0 OR pg_catalog.octet_length(scope) > 256
+             AND (pg_catalog.char_length(id) = 0 OR pg_catalog.octet_length(id) > 128
+               OR pg_catalog.char_length(scope) = 0 OR pg_catalog.octet_length(scope) > 256
                OR revision_number < 1
                OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)
            LIMIT 1`,
@@ -480,8 +482,8 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
            WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
              AND status = 'live'
              AND sources IS NOT NULL
-             AND (char_length(id) = 0 OR pg_catalog.octet_length(id) > 128
-               OR char_length(scope) = 0 OR pg_catalog.octet_length(scope) > 256
+             AND (pg_catalog.char_length(id) = 0 OR pg_catalog.octet_length(id) > 128
+               OR pg_catalog.char_length(scope) = 0 OR pg_catalog.octet_length(scope) > 256
                OR revision_number < 1
                OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)
            LIMIT 1`,
@@ -502,8 +504,8 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
           `SELECT 1 AS x FROM ${s}.memories
            WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
              AND status = 'live'
-             AND (char_length(id) = 0 OR pg_catalog.octet_length(id) > 128
-               OR char_length(scope) = 0 OR pg_catalog.octet_length(scope) > 256
+             AND (pg_catalog.char_length(id) = 0 OR pg_catalog.octet_length(id) > 128
+               OR pg_catalog.char_length(scope) = 0 OR pg_catalog.octet_length(scope) > 256
                OR revision_number < 1
                OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)
            LIMIT 1`,
@@ -621,7 +623,7 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
 
     async pendingErasureCount() {
       const [row] = await client.query<{ work: unknown; carriers: unknown }>(
-        `SELECT count(DISTINCT seq) AS work, count(*) AS carriers FROM ${s}.erasure_pending`,
+        `SELECT pg_catalog.count(DISTINCT seq) AS work, pg_catalog.count(*) AS carriers FROM ${s}.erasure_pending`,
       );
       return { work: Number(row?.work ?? 0), carriers: Number(row?.carriers ?? 0) };
     },
@@ -652,6 +654,7 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
         try {
           const redacted = await client.transaction(async (q) => {
             await q.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+            await q.query("SET LOCAL search_path = pg_catalog");
             await q.query(`SET LOCAL lock_timeout = '${lockTimeoutMs}ms'`);
             await q.query(
               "SELECT pg_catalog.pg_advisory_xact_lock_shared(pg_catalog.hashtextextended($1::text, 0::bigint))",

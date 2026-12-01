@@ -674,8 +674,24 @@ describePostgres("postgres migrations (IMPLEMENTATION-PLAN §4.5)", () => {
           END;
           $$
         `);
+        await asRole(roleA).query(`
+          CREATE FUNCTION "${trojanSchema}".evil_mul(numeric, integer) RETURNS numeric
+          LANGUAGE plpgsql AS $$
+          BEGIN
+            INSERT INTO "${canarySchema}".hits VALUES (1);
+            RETURN $1;
+          END;
+          $$
+        `);
+        await asRole(roleA).query(`
+          CREATE OPERATOR "${trojanSchema}".* (
+            LEFTARG = numeric,
+            RIGHTARG = integer,
+            PROCEDURE = "${trojanSchema}".evil_mul
+          )
+        `);
         await admin.unsafe(
-          `GRANT EXECUTE ON FUNCTION "${trojanSchema}".hashtextextended(text, integer) TO "${roleB}"`,
+          `GRANT EXECUTE ON FUNCTION "${trojanSchema}".hashtextextended(text, integer), "${trojanSchema}".evil_mul(numeric, integer) TO "${roleB}"`,
         );
         const pathB: SqlClient = {
           query: (text, params = []) =>
@@ -690,6 +706,9 @@ describePostgres("postgres migrations (IMPLEMENTATION-PLAN §4.5)", () => {
             }),
         };
         const safeStore = await openPostgresStore({ client: pathB, schema: ownB });
+        await safeStore.transaction(async (tx) => {
+          expect(typeof (await tx.now?.())).toBe("number");
+        });
         await safeStore.recordExposure({
           carrier: { id: "c-path", kind: "mcp" },
           memoryIds: ["m-path"],
