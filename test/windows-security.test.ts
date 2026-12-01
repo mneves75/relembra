@@ -155,9 +155,16 @@ describe("PowerShell security program invariants", () => {
     expect(WINDOWS_SECURITY_PROGRAM).not.toMatch(
       /\b(ConvertFrom-Json|ConvertTo-Json|New-Object|Get-Acl|Invoke-Expression)\b/,
     );
-    expect(WINDOWS_SECURITY_PROGRAM).toContain("function CC(");
-    expect(WINDOWS_SECURITY_PROGRAM).toContain("function NP(");
-    expect(WINDOWS_SECURITY_ENCODED_PROGRAM.length).toBeLessThan(25_500);
+    expect(WINDOWS_SECURITY_PROGRAM).toContain("function F_CC(");
+    expect(WINDOWS_SECURITY_PROGRAM).toContain("function F_NP(");
+    // Every helper function uses the F_ prefix so it can never be shadowed by a PowerShell
+    // built-in alias (e.g. H -> Get-History, RM -> Remove-Item).
+    const fnNames = [
+      ...WINDOWS_SECURITY_PROGRAM.matchAll(/\bfunction\s+([A-Za-z0-9_-]+)\s*\(/g),
+    ].map((m) => m[1]);
+    expect(fnNames.length).toBeGreaterThanOrEqual(15);
+    expect(fnNames.filter((n) => !n?.startsWith("F_"))).toEqual([]);
+    expect(WINDOWS_SECURITY_ENCODED_PROGRAM.length).toBeLessThan(27_000);
     for (const alias of [
       "AC",
       "AN",
