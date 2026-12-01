@@ -1,9 +1,10 @@
 /**
- * Builds the landing page's two scripts, each a classic script (so the page also works opened from
- * the file system):
+ * Builds the landing page's generated assets, each loaded directly by site/index.html (so the page
+ * also works opened from the file system):
  * - site/assets/relembra.js: the library and its in-memory store as one IIFE, with `node:crypto`
  *   and `node:util` replaced by the stand-ins beside this file;
- * - site/assets/site.min.js: site/assets/site.js, the page's own script, minified.
+ * - site/assets/site.min.js: site/assets/site.js, the page's own script, minified;
+ * - site/assets/site.min.css: site/assets/site.css, the page's stylesheet, minified.
  * Run with `bun run build:site`; test/site.test.ts fails while a committed file differs from a
  * fresh build.
  */
@@ -59,10 +60,22 @@ export async function buildSiteScript(): Promise<string> {
   return `${header}"use strict";${code}`;
 }
 
+export async function buildSiteCss(): Promise<string> {
+  const result = await Bun.build({
+    entrypoints: [`${assets}site.css`],
+    minify: true,
+    external: ["*.woff2"],
+  });
+  const header =
+    "/* relembra (MIT), minified from site/assets/site.css by scripts/site/build.ts. Do not edit. */\n";
+  return header + (await only(result, "the page stylesheet"));
+}
+
 if (import.meta.main) {
   for (const [name, build] of [
     ["relembra.js", buildSiteBundle],
     ["site.min.js", buildSiteScript],
+    ["site.min.css", buildSiteCss],
   ] as const) {
     const text = await build();
     await Bun.write(`${assets}${name}`, text);

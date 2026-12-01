@@ -50,7 +50,7 @@ done < <(git cat-file blob "$source_sha:scripts/site/video.sha256")
 git update-index --add --cacheinfo "100644,$(git hash-object -w --stdin </dev/null),.nojekyll"
 tree=$(git write-tree)
 
-# Every local file index.html and assets/site.css point at must be in the tree that ships.
+# Every local file index.html and the stylesheets point at must be in the tree that ships.
 missing=0
 while IFS= read -r path; do
   if ! git cat-file -e "$tree:$path" 2>/dev/null; then
@@ -59,15 +59,17 @@ while IFS= read -r path; do
   fi
 done < <( (git cat-file blob "$tree:index.html" | grep -oE '(src|href|poster)="assets/[^"#?]+"' || true) |
   sed -E 's/^[a-z]+="//; s/"$//' | sort -u)
-if git cat-file -e "$tree:assets/site.css" 2>/dev/null; then
-  while IFS= read -r path; do
-    if ! git cat-file -e "$tree:assets/$path" 2>/dev/null; then
-      echo "assets/site.css points at assets/$path, which is not in the site" >&2
-      missing=1
-    fi
-  done < <( (git cat-file blob "$tree:assets/site.css" | grep -oE "url\([[:space:]]*['\"]?[^'\")[:space:]]+['\"]?[[:space:]]*\)" || true) |
-    sed -E "s/^url\([[:space:]]*['\"]?//; s/['\"]?[[:space:]]*\)$//; s/[?#].*$//" | (grep -Ev '^(https?:|data:|/|$)' || true) | sort -u)
-fi
+for css in assets/site.css assets/site.min.css; do
+  if git cat-file -e "$tree:$css" 2>/dev/null; then
+    while IFS= read -r path; do
+      if ! git cat-file -e "$tree:assets/$path" 2>/dev/null; then
+        echo "$css points at assets/$path, which is not in the site" >&2
+        missing=1
+      fi
+    done < <( (git cat-file blob "$tree:$css" | grep -oE "url\([[:space:]]*['\"]?[^'\")[:space:]]+['\"]?[[:space:]]*\)" || true) |
+      sed -E "s/^url\([[:space:]]*['\"]?//; s/['\"]?[[:space:]]*\)$//; s/[?#].*$//" | (grep -Ev '^(https?:|data:|/|$)' || true) | sort -u)
+  fi
+done
 [ "$missing" -eq 0 ] || exit 1
 
 mkdir -p "$out"

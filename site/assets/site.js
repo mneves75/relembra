@@ -257,32 +257,73 @@
 
   /* ---------- Copy buttons ---------- */
 
-  for (const button of $$("[data-copy]")) {
-    // Captured once: a second click while "Copied" shows must not save that as the label.
-    const original = Array.from(button.childNodes);
-    let resetTimer = 0;
-    button.addEventListener("click", async () => {
-      const sources = $$("[data-copy-source]", button.parentElement);
-      const source = sources.find((node) => !node.lang || node.lang === lang());
-      if (!source) return;
-      let label = t().copied;
-      try {
-        await navigator.clipboard.writeText(source.textContent);
-      } catch {
-        const range = doc.createRange();
-        range.selectNodeContents(source);
-        const selection = window.getSelection();
-        selection?.removeAllRanges();
-        selection?.addRange(range);
-        label = t().selected;
-      }
-      button.textContent = label;
-      button.classList.add("is-done");
-      window.clearTimeout(resetTimer);
-      resetTimer = window.setTimeout(() => {
-        button.replaceChildren(...original);
-        button.classList.remove("is-done");
-      }, 1600);
+  const copyTimers = new WeakMap();
+  const copyOriginals = new WeakMap();
+  let lastCopyMessage = "";
+
+  function reportCopy(button, ok, label) {
+    const status = button.nextElementSibling;
+    window.clearTimeout(copyTimers.get(button));
+    if (!copyOriginals.has(button)) copyOriginals.set(button, Array.from(button.childNodes));
+    button.removeAttribute("data-copied");
+    button.removeAttribute("data-failed");
+    let message = label;
+    if (message === lastCopyMessage) message += "\u00A0";
+    lastCopyMessage = message;
+    if (status) status.textContent = "";
+    button.setAttribute(ok ? "data-copied" : "data-failed", "");
+    button.textContent = label;
+    if (status) {
+      window.requestAnimationFrame(() => {
+        status.textContent = message;
+      });
+    }
+    copyTimers.set(
+      button,
+      window.setTimeout(() => {
+        button.removeAttribute("data-copied");
+        button.removeAttribute("data-failed");
+        button.replaceChildren(...copyOriginals.get(button));
+        if (status) status.textContent = "";
+      }, 1600),
+    );
+  }
+
+  async function copyCommand(button, target) {
+    const sources = $$("[data-copy-source]", target);
+    const source = sources.find((node) => !node.lang || node.lang === lang()) ?? target;
+    const text = source.textContent.trim();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      reportCopy(button, true, t().copied);
+    } catch {
+      const range = doc.createRange();
+      range.selectNodeContents(source);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      reportCopy(button, false, t().selected);
+    }
+  }
+
+  if ("CommandEvent" in window) {
+    doc.addEventListener(
+      "command",
+      (event) => {
+        if (event.command === "--copy" && event.source && event.target) {
+          copyCommand(event.source, event.target);
+        }
+      },
+      true,
+    );
+  } else {
+    doc.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
+      const button = event.target.closest('button[command="--copy"]');
+      if (!button) return;
+      const target = doc.getElementById(button.getAttribute("commandfor") ?? "");
+      if (target) copyCommand(button, target);
     });
   }
 
