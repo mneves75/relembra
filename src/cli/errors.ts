@@ -84,55 +84,54 @@ export const usage = (rule: string, message: string) => new CliError("usage", me
 /** System error codes that mean the store's files could not be reached. */
 const FILE_ERRORS = new Set(["EACCES", "EPERM", "ENOENT", "ENOTDIR", "EISDIR", "EROFS", "ENOSPC"]);
 
+type SimpleError = readonly [abstract new (...args: never[]) => Error, ErrorCode, string?];
+
+const SIMPLE_ERRORS: readonly SimpleError[] = [
+  [MemoryNotFoundError, "not-found"],
+  [SummarySupersedeError, "summary-supersede"],
+  [OpConflictError, "op-conflict"],
+  [BudgetError, "budget"],
+  [SourceChangedError, "source-changed"],
+  [PlanChangedError, "plan-changed"],
+  [MemoryRedactedError, "redacted"],
+  [ExposureRedactedError, "redacted"],
+  [SchemaTooNewError, "schema-too-new"],
+  [StoreFileModeError, "store-file", "mode"],
+  [StoreFileOwnerError, "store-file", "owner"],
+  [StoreFileTypeError, "store-file", "type"],
+  [StoreUnverifiedError, "store-unverified"],
+  [StoreBusyError, "store-busy"],
+  [WalScrubError, "wal-scrub"],
+  // The library refuses out-of-range arguments (a limit, a budget) with a RangeError.
+  [RangeError, "invalid-argument"],
+];
+
+function dynamicMapping(error: unknown): readonly [ErrorCode, string] | undefined {
+  if (error instanceof GuardError) return ["guard", error.rule];
+  if (error instanceof ProvenanceError) return ["provenance", `${error.field}:${error.rule}`];
+  if (error instanceof ScopeDeniedError) return ["scope-denied", error.access];
+  if (error instanceof MemoryStateError) return ["memory-state", error.status];
+  if (error instanceof ImportError) {
+    return [
+      "import",
+      error.detail === undefined ? error.reason : `${error.reason}:${error.detail}`,
+    ];
+  }
+  if (error instanceof IdentifierError || error instanceof IllFormedStringError) {
+    const rule = error instanceof IdentifierError ? error.rule : "ill-formed";
+    return ["invalid-argument", `${error.field.replace(" ", "-")}:${rule}`];
+  }
+  return undefined;
+}
+
 /** Maps anything thrown to the error the CLI reports. Library messages never echo input. */
 export function toCliError(error: unknown): CliError {
   if (error instanceof CliError) return error;
-  if (error instanceof GuardError) return new CliError("guard", error.message, error.rule);
-  if (error instanceof ProvenanceError) {
-    return new CliError("provenance", error.message, `${error.field}:${error.rule}`);
+  const mapped = dynamicMapping(error);
+  if (mapped !== undefined) return new CliError(mapped[0], (error as Error).message, mapped[1]);
+  for (const [Ctor, code, rule] of SIMPLE_ERRORS) {
+    if (error instanceof Ctor) return new CliError(code, error.message, rule);
   }
-  if (error instanceof ScopeDeniedError) {
-    return new CliError("scope-denied", error.message, error.access);
-  }
-  if (error instanceof MemoryNotFoundError) return new CliError("not-found", error.message);
-  if (error instanceof MemoryStateError) {
-    return new CliError("memory-state", error.message, error.status);
-  }
-  if (error instanceof SummarySupersedeError) {
-    return new CliError("summary-supersede", error.message);
-  }
-  if (error instanceof OpConflictError) return new CliError("op-conflict", error.message);
-  if (error instanceof BudgetError) return new CliError("budget", error.message);
-  if (error instanceof SourceChangedError) return new CliError("source-changed", error.message);
-  if (error instanceof PlanChangedError) return new CliError("plan-changed", error.message);
-  if (error instanceof MemoryRedactedError) return new CliError("redacted", error.message);
-  if (error instanceof ExposureRedactedError) return new CliError("redacted", error.message);
-  if (error instanceof ImportError) {
-    const rule = error.detail === undefined ? error.reason : `${error.reason}:${error.detail}`;
-    return new CliError("import", error.message, rule);
-  }
-  if (error instanceof IdentifierError) {
-    const field = error.field.replace(" ", "-");
-    return new CliError("invalid-argument", error.message, `${field}:${error.rule}`);
-  }
-  if (error instanceof IllFormedStringError) {
-    return new CliError(
-      "invalid-argument",
-      error.message,
-      `${error.field.replace(" ", "-")}:ill-formed`,
-    );
-  }
-  if (error instanceof SchemaTooNewError) return new CliError("schema-too-new", error.message);
-  if (error instanceof StoreFileModeError) return new CliError("store-file", error.message, "mode");
-  if (error instanceof StoreFileOwnerError) {
-    return new CliError("store-file", error.message, "owner");
-  }
-  if (error instanceof StoreFileTypeError) return new CliError("store-file", error.message, "type");
-  if (error instanceof StoreUnverifiedError) return new CliError("store-unverified", error.message);
-  if (error instanceof StoreBusyError) return new CliError("store-busy", error.message);
-  if (error instanceof WalScrubError) return new CliError("wal-scrub", error.message);
-  // The library refuses out-of-range arguments (a limit, a budget) with a RangeError.
-  if (error instanceof RangeError) return new CliError("invalid-argument", error.message);
   const code = (error as { code?: unknown } | null)?.code;
   if (typeof code === "string" && (code.startsWith("ERR_SQLITE") || FILE_ERRORS.has(code))) {
     return new CliError("store", `store error: ${(error as Error).message}`);
