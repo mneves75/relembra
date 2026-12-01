@@ -5,10 +5,58 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Performance
+
+- Core query paths (`find`, `wake`, `brief`): added exact MaxScore upper-bound pruning in SQLite's
+  term index (`findTopByTerms`), bounded single-snapshot `briefCandidates` (SQLite and Postgres),
+  and bounded `wakeCandidates` (SQLite and Postgres) with full metadata validation and exact
+  byte-for-byte output parity. On a 20,000-memory SQLite store (CPU p50), Bun `find` dropped
+  46.7% (5.25 → 2.80 ms), `wake` dropped 81.8% (32.52 → 5.91 ms), and `brief` dropped 94.8%
+  (126.50 → 6.53 ms); Node 26 dropped 28.8% (`find`), 90.0% (`wake`), and 93.1% (`brief`).
+- Landing page (`site/`): normalized fallback font metrics (`font-size-adjust: from-font`),
+  deferred below-the-fold rendering (`content-visibility: auto` with `contain-intrinsic-size`),
+  lazy-loaded video, and declarative Invoker Commands (`command="--copy"`) with WCAG 2.5.3
+  Label-in-Name external `.cmd__tip` status regions.
+- CI pipeline: decoupled Unix and Windows CLI builds (`cli-unix`, `cli-windows`) and Linux/Windows
+  Bun test lanes (`bun-linux-arm`, `bun-windows`) while preserving all 21 required status checks on
+  `main`, plus single-spawn Windows `create-checked` ACL verification under the creation mutex.
+
+### Security
+
+- Postgres store open & queries (`PG-OWNER-01`, `PG-PATH-01`): included foreign tables
+  (`relkind = 'f'`) in `checkSchemaOwnership`, verified `schema_version` is an owned ordinary table
+  (`relkind = 'r'`) in `pg_catalog.pg_class` before any `SELECT` (and pinned with `ACCESS SHARE`
+  inside the migration transaction), and qualified built-in Postgres functions with `pg_catalog.`
+  plus explicit `0::bigint` on `hashtextextended` so a lower-trust role on `search_path` cannot
+  intercept calls via an exact-match overload.
+- Pages checks the gated commit SHA before building (`PAGE-GATE-01`), so a concurrent merge cannot
+  change which commit the dispatch publishes.
+- Updated transitive devDependency `cross-spawn` (`@modelcontextprotocol/client`) from `7.0.6` to
+  `7.1.2`, resolving `GHSA-ghv9-86vm-4v8m` (`bun audit`: 0 vulnerabilities across 135 packages).
+- CLI MCP server: retained store ownership until `serveStdio` completes so stdin errors still run
+  `store.close()` and final SQLite WAL scrubbing.
+- Windows store creation: validated all existing ancestors under the creation mutex before adopting
+  a concurrently created store file, and prefixed all PowerShell script globals with `$G_` and
+  helpers with `F_` to prevent case-insensitive local or built-in alias shadowing.
+
+### Formal Verification & Testing
+
+- Added 3 TLA+ formal models (`TransferReplay.tla`, `WalScrub.tla`, `PostgresMigration.tla`) plus
+  3 negative-control mutant configurations verified in `everystate 0.4.1`, and refactored
+  `src/transfer.ts:write` (cognitive complexity 61 → 3) and lifecycle handles into explicit state
+  machines.
+- Added 17 seeded bug-history property tests across 5 files (`ranking`, `wake-order`, `wal-image`,
+  `mcp-lines`, `scope-and-boundaries`; 44/44 passing, 43,854 assertions, 32/32 mutations verified).
+- Simplified 6 core modules (`args`, `errors`, `mcp`, `postgres/migrations`, `cli/main`, `guard`),
+  cutting their cognitive complexity from 715 (max 44) to 586 (max 19) and overall max cyclomatic
+  complexity from 40 to 29.
+
 ### Documentation
 
 - The README, `docs/ARCHITECTURE.md`, the landing page and the `relembra/pi-durable` header
   name the pi-durable peer the package pins and tests, `1.5.2`, instead of `1.4.0`.
+- Updated `docs/RELEASE.md` to reference `cli-unix`, `cli-windows`, `bun-linux-arm`, and
+  `bun-windows`.
 
 ## [1.0.0-beta.14] - 2026-11-29
 

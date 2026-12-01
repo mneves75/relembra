@@ -23,8 +23,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createOwnerOnly, storeFolderAccounts, windowsSystem32 } from "../src/sqlite/database.js";
 import { openSqliteStore } from "../src/sqlite/index.js";
-import { storeFolderChain } from "../src/sqlite/windows-acl.js";
-import { createStoreUnderLock, readWindowsChain } from "../src/sqlite/windows-security.js";
+import {
+  type ChainFolder,
+  chainRefusal,
+  storeFolderChain,
+  trustedAccounts,
+} from "../src/sqlite/windows-acl.js";
+import {
+  checkWindowsChains,
+  createCheckedWindowsStore,
+  createStoreUnderLock,
+  readWindowsChain,
+} from "../src/sqlite/windows-security.js";
 import { windowsSid, windowsTool } from "./platform-support.js";
 
 const WINDOWS = process.platform === "win32";
@@ -469,5 +479,272 @@ describe.skipIf(!WINDOWS)("the Windows creation step under its lock", () => {
     // Positive control: the same leaf is free for the next attempt.
     expect(create(join(home, "relembra.db"), home)).toBe("created");
     expectOwnerOnly(home, join(home, "relembra.db"));
+  });
+
+  test("single-spawn create-checked adopts finished store, refuses junctions, and cleans up on failure", () => {
+    const parent = leakyParent();
+    const sid = windowsSid();
+    const accounts = storeFolderAccounts(sid);
+    const existing = storeFolderChain(join(parent, "x")).filter(existsSync).reverse();
+
+    const done = join(parent, "checked-done");
+    dotnetFolder(done, "PAI", join(done, "relembra.db"));
+    expect(
+      createCheckedWindowsStore(
+        powershell(),
+        join(done, "relembra.db"),
+        done,
+        [done],
+        existing,
+        sid,
+        accounts,
+      ),
+    ).toBe("exists");
+
+    const stale = join(parent, "checked-stale");
+    dotnetFolder(stale, "P", join(stale, "relembra.db"));
+    expect(() =>
+      createCheckedWindowsStore(
+        powershell(),
+        join(stale, "relembra.db"),
+        stale,
+        [stale],
+        existing,
+        sid,
+        accounts,
+      ),
+    ).toThrow(/auto-inherit model/);
+
+    const target = plainFolder(join(parent, "checked-target"));
+    const link = join(parent, "checked-link");
+    windowsTool("cmd.exe", ["/d", "/c", "mklink", "/J", link, target]);
+    expect(() =>
+      createCheckedWindowsStore(
+        powershell(),
+        join(link, "home", "relembra.db"),
+        join(link, "home"),
+        [join(link, "home")],
+        [...existing, link],
+        sid,
+        accounts,
+      ),
+    ).toThrow(/is a link or reparse point/);
+    expect(existsSync(join(target, "home"))).toBe(false);
+
+    const home = join(parent, "checked-retry");
+    expect(() =>
+      createCheckedWindowsStore(
+        powershell(),
+        join(home, "bad*name.db"),
+        home,
+        [home],
+        existing,
+        sid,
+        accounts,
+      ),
+    ).toThrow(/Windows store security failed/);
+    expect(existsSync(home)).toBe(false);
+    expect(
+      createCheckedWindowsStore(
+        powershell(),
+        join(home, "relembra.db"),
+        home,
+        [home],
+        existing,
+        sid,
+        accounts,
+      ),
+    ).toBe("created");
+    expectOwnerOnly(home, join(home, "relembra.db"));
+  });
+
+  test("create-checked handles deny ACEs, unprotected DACLs, and null/empty DACLs", () => {
+    const parent = leakyParent();
+    const sid = windowsSid();
+    const setDacl = (path: string, sddl: string) => {
+      windowsTool("WindowsPowerShell\\v1.0\\powershell.exe", [
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        `$s = [Security.AccessControl.DirectorySecurity]::new(); $s.SetSecurityDescriptorSddlForm('${sddl}'); [IO.Directory]::SetAccessControl('${path}', $s)`,
+      ]);
+    };
+
+    const denyDir = plainFolder(join(parent, "deny-only"));
+    setDacl(
+      denyDir,
+      `O:${sid}D:PAI(A;OICI;FA;;;${sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(D;OICI;FA;;;BU)`,
+    );
+    const denyHome = join(denyDir, "home");
+    createOwnerOnly(join(denyHome, "relembra.db"));
+    expectOwnerOnly(denyHome, join(denyHome, "relembra.db"));
+
+    const unprotDir = plainFolder(join(parent, "unprotected-foreign"));
+    setDacl(
+      unprotDir,
+      `O:${sid}D:AI(A;OICI;FA;;;${sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;LC;;;AU)`,
+    );
+    expect(() => createOwnerOnly(join(unprotDir, "home", "relembra.db"))).toThrow(
+      /\(S-1-5-11\) create the store folder first/,
+    );
+  });
+
+  test("PowerShell create-checked rules match chainRefusal on every acceptance and refusal case", () => {
+    const USER = "S-1-5-21-1-2-3-1001";
+    const ADMIN = "S-1-5-21-1-2-3-500";
+    const PROFILE = `D:P(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;${USER})`;
+    const USERS =
+      "D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200a9;;;BU)(A;OICIIO;GRGX;;;BU)(A;;0x1200a9;;;WD)(A;OICIIO;GRGX;;;WD)";
+    const ROOT =
+      "D:PAI(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;BU)(A;OICIIO;SDGXGWGR;;;AU)(A;;LC;;;AU)";
+    const RUNNER_ROOT =
+      "D:AI(A;;0x1000a1;;;S-1-15-3-65536-1888954469-739942743-1668119174-2468466756-4239452838-1296943325-355587736-700089176)(A;;LC;;;AU)(A;OICIIO;SDGXGWGR;;;AU)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
+    const makeChain = (parent: string, ...above: string[]): ChainFolder[] => [
+      { path: "C:\\Users\\me\\AppData", dacl: parent, ownerSid: USER, holdsStoreFolder: true },
+      ...above.map((dacl, i) => ({
+        path: `C:\\up${i}`,
+        dacl,
+        ownerSid: USER,
+        holdsStoreFolder: false,
+      })),
+    ];
+
+    const cases: {
+      label: string;
+      userSid: string;
+      chain: ChainFolder[];
+      expectsParseError?: boolean;
+    }[] = [
+      {
+        label: "default profile chain",
+        userSid: USER,
+        chain: makeChain(PROFILE, PROFILE, USERS, ROOT),
+      },
+      {
+        label: "runner root chain",
+        userSid: USER,
+        chain: makeChain(PROFILE, PROFILE, USERS, RUNNER_ROOT),
+      },
+      { label: "empty protected DACL", userSid: USER, chain: makeChain("D:P") },
+      {
+        label: "trusted accounts and deny ACE",
+        userSid: USER,
+        chain: makeChain(
+          `D:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${USER})(A;OICIIO;GA;;;CO)(A;OICI;FA;;;S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464)(D;OICI;FA;;;BU)`,
+        ),
+      },
+      {
+        label: "read+execute only on parent",
+        userSid: USER,
+        chain: makeChain(`${PROFILE}(A;;0x1200a9;;;BU)(A;;FR;;;WD)(A;;FX;;;BU)(A;;GRGX;;;BU)`),
+      },
+      {
+        label: "non-CI inherit-only FA on parent",
+        userSid: USER,
+        chain: makeChain(`${PROFILE}(A;OICI;GRGX;;;WD)(A;OIIO;FA;;;BU)`),
+      },
+      {
+        label: "inherit-only FA above parent",
+        userSid: USER,
+        chain: makeChain(PROFILE, "D:(A;OICIIO;FA;;;BU)"),
+      },
+      {
+        label: "LC/DC/0x2/0x4 above parent",
+        userSid: USER,
+        chain: makeChain(PROFILE, "D:(A;;LC;;;BU)(A;;DC;;;BU)(A;;0x2;;;BU)(A;;0x4;;;BU)"),
+      },
+      {
+        label: "LA trusted for RID 500",
+        userSid: ADMIN,
+        chain: makeChain("D:(A;OICI;FA;;;LA)").map((f) => ({ ...f, ownerSid: ADMIN })),
+      },
+      { label: "LA refused for non-500", userSid: USER, chain: makeChain("D:(A;OICI;FA;;;LA)") },
+      {
+        label: "foreign owner",
+        userSid: USER,
+        chain: makeChain(PROFILE, USERS).map((f, i) =>
+          i === 1 ? { ...f, ownerSid: "S-1-5-21-9-8-7-1002" } : f,
+        ),
+      },
+      {
+        label: "empty owner",
+        userSid: USER,
+        chain: makeChain(PROFILE).map((f) => ({ ...f, ownerSid: "" })),
+      },
+      {
+        label: "CREATOR OWNER as owner",
+        userSid: USER,
+        chain: makeChain(PROFILE).map((f) => ({ ...f, ownerSid: "S-1-3-0" })),
+      },
+      { label: "R1 SD/WD/WO/GA", userSid: USER, chain: makeChain(PROFILE, "D:(A;;SD;;;BU)") },
+      { label: "R1 generic write", userSid: USER, chain: makeChain(PROFILE, "D:(A;;GW;;;BU)") },
+      {
+        label: "R1 write attributes",
+        userSid: USER,
+        chain: makeChain(PROFILE, "D:(A;;0x100;;;BU)"),
+      },
+      {
+        label: "R2 delete child",
+        userSid: USER,
+        chain: makeChain(PROFILE, PROFILE, "D:(A;;DT;;;AU)"),
+      },
+      { label: "R3 add subdirectory", userSid: USER, chain: makeChain(`${PROFILE}(A;;LC;;;BU)`) },
+      { label: "R3 DC on parent", userSid: USER, chain: makeChain(`${PROFILE}(A;OI;DC;;;BU)`) },
+      {
+        label: "R4 inherited modify",
+        userSid: USER,
+        chain: makeChain(`${PROFILE}(A;OICIIO;SDGXGWGR;;;AU)`),
+      },
+      { label: "null DACL", userSid: USER, chain: makeChain(PROFILE, "D:NO_ACCESS_CONTROL") },
+      { label: "OWNER RIGHTS", userSid: USER, chain: makeChain(PROFILE, "D:(A;;WD;;;OW)") },
+      { label: "runner root as parent", userSid: USER, chain: makeChain(RUNNER_ROOT) },
+      {
+        label: "conditional ACE with quoted parens",
+        userSid: USER,
+        chain: makeChain(
+          'D:(XA;;FR;;;SY;(@User.Title=="("))(A;;FA;;;BU)(XA;;FR;;;SY;(@User.Title==")"))',
+        ),
+      },
+      {
+        label: "unknown right fails closed",
+        userSid: USER,
+        chain: makeChain("D:(A;;ZZ;;;BU)"),
+        expectsParseError: true,
+      },
+      {
+        label: "unknown ACE type fails closed",
+        userSid: USER,
+        chain: makeChain("D:(Q;;FA;;;BU)"),
+        expectsParseError: true,
+      },
+      {
+        label: "trailing SACL fails closed",
+        userSid: USER,
+        chain: makeChain(`${RUNNER_ROOT}S:PAI(ML;OINPIO;NW;;;HI)`),
+        expectsParseError: true,
+      },
+    ];
+
+    const psResults = checkWindowsChains(
+      powershell(),
+      cases.map((c) => ({ userSid: c.userSid, chain: c.chain })),
+    );
+
+    for (const [i, c] of cases.entries()) {
+      const ps = psResults[i];
+      if (c.expectsParseError) {
+        let tsErr: string | undefined;
+        try {
+          chainRefusal(c.chain, trustedAccounts(c.userSid));
+        } catch (error) {
+          tsErr = error instanceof Error ? error.message : String(error);
+        }
+        expect({ label: c.label, ps, tsErr }).toEqual({ label: c.label, ps: tsErr ?? "", tsErr });
+      } else {
+        const ts = chainRefusal(c.chain, trustedAccounts(c.userSid)) ?? null;
+        expect({ label: c.label, ps }).toEqual({ label: c.label, ps: ts });
+      }
+    }
   });
 });

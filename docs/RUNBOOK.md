@@ -34,9 +34,13 @@ from a device you trust, not the one you suspect.
    - Restore revoked npm publishing access only after securing the GitHub repository and
      verifying the release workflow. Follow [Publication](RELEASE.md#publication) to restore
      the stage-only trusted publisher.
-   - The site: revert the bad change on `main` through a pull request, then run
-     `gh workflow run pages.yml --ref main`, which deploys `main`'s `site/`. Run it on `main` only:
-     commits older than the workflow do not have it.
+   - The site: find the last verified Pages commit in the release evidence. On a rollback branch,
+     run `git restore --source=<last-verified-sha> --staged --worktree -- site/` and check the site
+     assembly inputs against that commit. Open a pull request that keeps the current workflow's
+     SHA check. Once the PR is merged and the security gate passes on the resulting `main` commit,
+     dispatch Pages with that full SHA:
+     `gh workflow run pages.yml --ref main -f sha=<gated-rollback-commit>`. Verify the run's commit
+     and the served page against the assembled rollback artifact.
 4. If users installed something bad, publish a GitHub security advisory saying which versions,
    what they did, and what to do.
 

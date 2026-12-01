@@ -50,7 +50,7 @@ done < <(git cat-file blob "$source_sha:scripts/site/video.sha256")
 git update-index --add --cacheinfo "100644,$(git hash-object -w --stdin </dev/null),.nojekyll"
 tree=$(git write-tree)
 
-# Every local file index.html and assets/site.css point at must be in the tree that ships.
+# Every local file index.html and the stylesheets point at must be in the tree that ships.
 missing=0
 while IFS= read -r path; do
   if ! git cat-file -e "$tree:$path" 2>/dev/null; then

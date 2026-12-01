@@ -358,10 +358,11 @@ the library into `site/assets/relembra.js` so the page's demos run the real code
 and minifies the page's own script, `site/assets/site.js`, into `site/assets/site.min.js`, the one
 the page loads (`test/site.test.ts` fails while either output is stale). Preview it with
 `python3 -m http.server --directory site`, or open `site/index.html` directly.
-The `pages` workflow (`gh workflow run pages.yml --ref main`) publishes it to GitHub Pages with
-OIDC, no stored token: `scripts/site/assemble.sh <new directory>` builds what ships from the
-commit's `site/` plus the explainer video, which is git-ignored on `main` and kept on the
-`gh-pages` branch, checked against `scripts/site/video.sha256`.
+The `pages` workflow publishes the gated commit to GitHub Pages using OIDC.
+Run `gh workflow run pages.yml --ref main -f sha=<gated-commit>` with the full commit SHA.
+`scripts/site/assemble.sh <new directory>` builds what ships from the commit's `site/` plus the
+explainer video, which is git-ignored on `main` and kept on the `gh-pages` branch, checked
+against `scripts/site/video.sha256`.
 
 Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
 

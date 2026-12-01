@@ -10,12 +10,14 @@ bounds". It is not a proof for every size.
 | Machine | States | Transitions | Code | Modeled | Why |
 | --- | --- | --- | --- | --- | --- |
 | M5 MCP stdio session | `legacyVersion` none / 2025-03-26 / other; per request queued, running, answered, dropped, rejected; `pendingCount` up to `MAX_PENDING_REQUESTS`; the `cancelled` set; `unflushed` | receive/triage/notify (reader), runRequest/runBatch (worker), negotiate, the lookahead `upcoming`, end of input | `src/cli/mcp.ts:41` negotiate, `:77` cap, `:481` cancellationKey, `:488` batchCancellations, `:666` serveMcp, `:730` respond, `:747` runRequest, `:762` runBatch, `:784` worker, `:804` receive, `:872` triage, `:904` notify | yes, `McpSession.tla` | Two concurrent loops share the pending, cancelled and negotiation state |
-| M1 memory lifecycle | none, live, retracted, superseded, redacted; summaries over sources; promoted copies over an origin | note, submitSummary, promote, retract, supersede, redact, sweep, import replay | `src/relembra.ts:483` note, `:521` supersede, `:611` sweep, `:666` submitSummary, `:755` promote, `:881` retract, `:907` redact, `:1330` derivedClosure, `:1385` redactionPlan, `:1499` redactWithDerived, `:1537` liveDerived, `:1542` retractAll; `src/transfer.ts:626-711` | yes, `MemoryLifecycle.tla` | The cascades over derived memories are where a mistake would leave a fact live |
+| M1 memory lifecycle | none, live, retracted, superseded, redacted; summaries over sources; promoted copies over an origin | note, submitSummary, promote, retract, supersede, redact, sweep, import replay | `src/relembra.ts:483` note, `:521` supersede, `:611` sweep, `:666` submitSummary, `:755` promote, `:881` retract, `:907` redact, `:1330` derivedClosure, `:1385` redactionPlan, `:1499` redactWithDerived, `:1537` liveDerived, `:1542` retractAll; `src/transfer.ts` | yes, `MemoryLifecycle.tla` | The cascades over derived memories are where a mistake would leave a fact live |
 | M2 erasure and delivery | exposure rows; tombstone; outbox row; pending, acknowledged, unsupported per carrier | exposed (render, recordExposure, re-render), redactOne, deliverErasures, settle | `src/relembra.ts:431` exposed, `:991` deliverErasures, `:1510` redactOne; `src/sqlite/index.ts:242-259`, `:378`, `:523-550`; `src/postgres/index.ts:264-307`, `:515` | yes, `ErasureDelivery.tla` | Readers race redactions, and deliverers race each other |
 | M3 SQLite open | rollback or WAL; schema version older, current, newer; main file versus WAL; write lock holder | readOnlySchemaVersion, switchToWalVerified, openDatabase, migrate, closeKeepingWal | `src/sqlite/database.ts:334`, `:388`, `:420`, `:438`, `:460`, `:493` openDatabase, `:571` closeKeepingWal; `src/sqlite/migrations.ts:158` migrate, `:197` checkedVersion | yes, `SqliteOpen.tla` | Several processes and versions open one file; a close can checkpoint |
+| M6 transfer replay | `ReplayState` per memory (`absent`, `live`, `retracted`, `superseded`, `redacted`, `awaiting_tombstone`, `awaiting_redact`) + `subStatus` | note, summarize, promote, redactedForm, retract, supersede, redact, finish | `src/transfer.ts` `Replay.replayState`, `write`, `writeLive`, `writeRedactedForm`, `writeRetract`, `writeSupersede`, `writeRedact`, `finish` | yes, `TransferReplay.tla` | Redacted-form events reserve cross-scope identity and owe a trailing redact line before commit |
+| M7 WAL scrub | `wal_scrub.redacted` and `scrubbed` counters; `HandleState` (`open`, `closing`, `closed`) and `ScrubPhase` | redaction commit (`markScrub`), `scrubWal` (`reading_mark`, `truncating`, `clearing_mark`, `retruncating`), `beginClose`, reopen | `src/sqlite/index.ts` `scrubWal`, `beginClose`, `enqueue`, `:239` `markScrub`, `:556-558` | yes, `WalScrub.tla` | Concurrent handles and readers race WAL checkpoints; `clearScrub` must advance only to the count read before truncation |
+| M8 Postgres migration | `schemaExists`, `schemaOwner`, `ver`, `advLock`, `staleCatalog`, `MigrationPhase` (`preflight`, `acquiring_lock`, `preparing_schema`, `applying`, `done`) | `preflightMigration`, `pg_advisory_xact_lock`, `LOCK TABLE pg_catalog.pg_namespace`, `CREATE SCHEMA IF NOT EXISTS`, `checkSchemaOwnership`, `schemaVersion`, `applyPendingMigrations` | `src/postgres/migrations.ts` `migrate`, `preflightMigration`, `applyPendingMigrations`, `checkSchemaOwnership`, `schemaVersion` | yes, `PostgresMigration.tla` | Pooled openers race schema creation, catalog invalidations, ownership checks, and version upgrades |
 | pi-durable takeover and crash | none of its own: the store's fence epoch per key, and op-id replay | advanceFence, enforceFence, integrationOpId | `src/relembra.ts:1107`, `:1113`; `src/pi-durable/index.ts:313` | no | A takeover is one monotone epoch, compared and raised inside the store transaction it guards. Each write is one transaction keyed by its op id. With no interleaving inside the library, a model would restate the code. `test/pi-durable-takeover.test.ts` and `test/pi-durable-crash.test.ts` cover it |
-| MCP line splitter | normal, discarding (an oversized line) | push, end | `src/cli/mcp-lines.ts:26` | no | Single-threaded with two states; `test/mcp-lines.test.ts` covers it |
-| WAL scrub | `wal_scrub.redacted` and `scrubbed` counters; a scrub is pending while redacted > scrubbed | markScrub in a redaction, scrubWal at commit, close and open | `src/sqlite/index.ts:141-172`, `:239`, `:556-558` | no, not in this pass | Two monotone counters, and scrubbed is only ever raised to a value read before the truncation. It is a good next candidate, with redactions racing scrubbers across handles |
+| MCP line splitter | `SplitterState` (`accumulating`, `discarding`) | `push` (`#appendPiece`, `#enterDiscarding`, `#completeLine`), `end` | `src/cli/mcp-lines.ts` `LineSplitter` | no | Single-threaded with two explicit states; `test/mcp-lines.test.ts` covers it |
 
 ## How to run
 
@@ -45,6 +47,12 @@ below are everystate's own counts, from that command with each config.
 | `SqliteOpen.cfg` | `NeverTouchNewer` violated: the bug below (exit 12) | 1,956 / 861 | 10 |
 | `SqliteOpen-fixed.cfg` | pass | 6,130 / 2,333 | 20 |
 | `SqliteOpen-open-store.cfg` | `OpenStoreNeverTouchesNewer` violated (known limit, exit 12) | 396 / 209 | 12 |
+| `TransferReplay.cfg` | pass | 480,258 / 56,708 | 10 |
+| `TransferReplay-no-await.cfg` | `NoLiveOverAwaitingTombstone` violated (control, exit 12) | 37 / 37 | 3 |
+| `WalScrub.cfg` | pass | 49,219 / 15,282 | 30 |
+| `WalScrub-buggy-clear.cfg` | `NoLostScrub` violated (control, exit 12) | 397 / 203 | 8 |
+| `PostgresMigration.cfg` | pass | 940 / 598 | 22 |
+| `PostgresMigration-unlocked.cfg` | `NeverTouchNewer` violated (control, exit 12) | 913 / 470 | 11 |
 
 Each passing model also has mutations as positive controls. Each mutation is one textual change
 that breaks one rule of the code, and it must make the checker fail. These mutants are not
@@ -67,6 +75,9 @@ committed. Each row gives the change, so it can be reapplied.
 | M2 | settle keeps the pending row | `Accounted` |
 | M2 | (control) the stored outcome equals every deliverer's answer | `SettledAsAnswered` violated, as documented |
 | M3 | the newer relembra also writes files that fail the owner-only check | `NeverTouchNewer`, so the model's assumption is needed |
+| M6 | `EnforceAwait = FALSE` (`TransferReplay-no-await.cfg`: skips `awaiting_tombstone` and `awaiting_redact` guards) | `NoLiveOverAwaitingTombstone` (exit 12) |
+| M7 | `BuggyClear = TRUE` (`WalScrub-buggy-clear.cfg`: `clearScrub` writes current `redacted` instead of `before.redacted`) | `NoLostScrub` (exit 12) |
+| M8 | `UseAdvisoryLock = FALSE` (`PostgresMigration-unlocked.cfg`: skips `pg_advisory_xact_lock`) | `NeverTouchNewer` (exit 12) |
 
 ## M5: MCP stdio session (`McpSession.tla`)
 
@@ -223,3 +234,76 @@ while this store is open and then goes away, this store's later writes, or its c
 checkpoints), change a file that now holds a newer schema. `SqliteOpen-open-store.cfg` shows this
 in 12 states. Fixing it needs a version check in every write transaction. That is a design
 decision, outside the scope of this change.
+
+## M6: transfer replay (`TransferReplay.tla`)
+
+Per-memory replay state machine for `src/transfer.ts` (`Replay.write` and `Replay.finish`).
+Each memory id moves across `absent`, `live`, `retracted`, `superseded`, `redacted`,
+`awaiting_tombstone` (when a redacted-form event arrives for an absent memory and `subStatus`
+tracks `live` / `retracted` / `superseded` across `logOnly` events until its `redact` line
+writes the tombstone), and `awaiting_redact` (when a redacted-form event arrives over a stored
+non-redacted memory and `subStatus` tracks the underlying stored status, including cascade
+redactions, until the memory's own `redact` line arrives).
+
+Invariants:
+
+- `NoResurrection`: checks the outer replay state — no memory whose outer state became non-live
+  (`retracted`, `superseded`, `redacted`, or `awaiting_tombstone`) ever returns to outer state
+  `live`. (A redacted-form event over an existing live row enters outer state `awaiting_redact`
+  while preserving `subStatus = "live"` until its matching `redact` event arrives.)
+- `NoLiveOverAwaitingTombstone`: checks the outer replay state — once a redacted-form line owes a
+  tombstone or redact, the memory's outer state cannot remain or become `live` before its `redact`
+  line arrives (`awaiting_redact` keeps `subStatus` only to track the pre-existing stored status).
+- `FinishLeavesNoOwedTombstones`: once `Finish` succeeds, no memory owes a tombstone or remains in
+  `awaiting_tombstone` or `awaiting_redact`.
+- `RedactedIsFinal`: once `redacted`, a memory stays `redacted`.
+- `TypeOK`.
+
+Bounds: `TransferReplay.cfg` uses 3 ids (`a`, `b`, `c`) and 2 scopes (`s`, `t`), covering
+summaries, cross-scope promotions, supersedes, cascade redactions, and awaiting states.
+`TransferReplay-no-await.cfg` (`EnforceAwait = FALSE`) fails `NoLiveOverAwaitingTombstone` at
+depth 3 (exit 12).
+
+## M7: WAL scrub (`WalScrub.tla`)
+
+Two concurrent handles (`h1`, `h2`) and an external read-only snapshot reader sharing one SQLite
+WAL and `wal_scrub(redacted, scrubbed)`. Handles cycle through `HandleState` (`open`, `closing`,
+`closed`) and `scrubWal`'s phases (`scrub_read`, `scrub_truncate`, `scrub_clear`,
+`scrub_retruncate`, `scrub_check`).
+
+Invariants:
+
+- `ScrubbedNeverExceedsRedacted`: `scrubbed <= redacted`.
+- `NoLostScrub`: every redaction whose old page frames remain in `walFrames` has `k > scrubbed`.
+- `TruncatedImpliesNoUnscrubbedBeforeMark`: no redaction `<= scrubbed` still has frames in
+  `walFrames`.
+- `PendingDetectedAfterFailedClose`: a handle closing while `walFrames` is non-empty at its final
+  check never closes cleanly without throwing `WalScrubError`.
+- `TypeOK`.
+
+Bounds: `WalScrub.cfg` uses 2 handles and `MaxRedactions = 3`. `WalScrub-buggy-clear.cfg`
+(`BuggyClear = TRUE`, writing current `redacted` instead of `before.redacted`) fails
+`NoLostScrub` at depth 8 (exit 12) when `h2` commits redaction 2 between `h1`'s truncation and
+`clearScrub`.
+
+## M8: Postgres migration (`PostgresMigration.tla`)
+
+Two concurrent Postgres openers (`p1`, `p2`) racing preflight ownership/version checks,
+`SET TRANSACTION ISOLATION LEVEL READ COMMITTED`, `pg_advisory_xact_lock`,
+`LOCK TABLE pg_catalog.pg_namespace IN ACCESS SHARE MODE` (clearing stale pooled catalog
+lookups), `CREATE SCHEMA IF NOT EXISTS`, in-lock `checkSchemaOwnership`, `schemaVersion`, and
+forward-only migration, alongside an optional newer-version opener (`NewerMigrate`) and a
+foreign-role pre-created schema (`ForeignPrecreate`).
+
+Invariants and properties:
+
+- `AppliedOnce`: every migration `1..Cur` commits at most once.
+- `NeverTouchNewer`: no opener writes to a schema whose version is above `Cur`.
+- `ForeignSchemaRefused`: no opener creates tables or applies migrations in a foreign-owned
+  schema.
+- `Monotone` (action property): `ver' >= ver`.
+- `TypeOK`.
+
+Bounds: `PostgresMigration.cfg` uses 2 openers with `Old = 1`, `Cur = 2`, `New = 3`.
+`PostgresMigration-unlocked.cfg` (`UseAdvisoryLock = FALSE`) fails `NeverTouchNewer` at depth 11
+(exit 12).

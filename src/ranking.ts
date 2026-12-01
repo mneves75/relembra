@@ -2,17 +2,28 @@
 import type { Memory, MemoryId } from "./model.js";
 import type { TermCounts, TermIndexRead } from "./ports.js";
 
-const K1 = 1.2;
-const B = 0.75;
-const STEM_WEIGHT = 0.5;
+export const BM25_K1 = 1.2;
+export const BM25_B = 0.75;
+export const BM25_STEM_WEIGHT = 0.5;
+const K1 = BM25_K1;
+const B = BM25_B;
+const STEM_WEIGHT = BM25_STEM_WEIGHT;
 
 export interface Ranked {
   readonly memory: Memory;
   readonly score: number;
 }
 
+function isAscii(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) > 0x7f) return false;
+  }
+  return true;
+}
+
 /** §1: NFKD, drop combining marks (Mn), lower-case. */
 function normalise(text: string): string {
+  if (isAscii(text)) return text.toLowerCase();
   return text
     .normalize("NFKD")
     .replace(/\p{Mn}/gu, "")
@@ -32,11 +43,33 @@ const STOP_WORDS: ReadonlySet<string> = new Set(
 
 /** Characters are code points: a supplementary-plane letter is one character, not two units. */
 function characters(token: string): number {
-  return [...token].length;
+  return isAscii(token) ? token.length : [...token].length;
 }
 
 /** §2: split on non-letter, non-digit runs; drop single characters other than a digit. */
 function tokenize(text: string): string[] {
+  if (isAscii(text)) {
+    const lower = text.toLowerCase();
+    const tokens: string[] = [];
+    let start = -1;
+    for (let i = 0; i <= lower.length; i++) {
+      const code = i < lower.length ? lower.charCodeAt(i) : 0;
+      const isAlnum = (code >= 97 && code <= 122) || (code >= 48 && code <= 57);
+      if (isAlnum) {
+        if (start < 0) start = i;
+      } else if (start >= 0) {
+        const len = i - start;
+        if (len > 1) {
+          tokens.push(lower.slice(start, i));
+        } else {
+          const single = lower.charCodeAt(start);
+          if (single >= 48 && single <= 57) tokens.push(lower.slice(start, i));
+        }
+        start = -1;
+      }
+    }
+    return tokens;
+  }
   return normalise(text)
     .split(/[^\p{L}\p{N}]+/u)
     .filter((token) => characters(token) > 1 || /^\p{Nd}$/u.test(token));
@@ -215,30 +248,47 @@ export interface IndexedScore {
 export function scoreIndex(query: ParsedQuery, index: TermIndexRead): IndexedScore[] {
   const { terms, keepStopWords } = query;
   const n = index.memories;
-  if (terms.length === 0 || n === 0) return [];
-  const f = (counts: TermCounts | undefined) =>
-    counts === undefined ? 0 : keepStopWords ? counts.all : counts.kept;
+  const termCount = terms.length;
+  if (termCount === 0 || n === 0) return [];
   const avgdl = (keepStopWords ? index.lengthAll : index.lengthKept) / n;
-  const idf = (df: number) => Math.log(1 + (n - df + 0.5) / (df + 0.5));
-  const df = (side: "exact" | "stem", i: number) =>
-    index.postings.reduce((count, posting) => (f(posting[side][i]) > 0 ? count + 1 : count), 0);
-  const exactIdf = terms.map((_, i) => idf(df("exact", i)));
-  const stemIdf = terms.map((_, i) => idf(df("stem", i)));
+  const exactDf = new Int32Array(termCount);
+  const stemDf = new Int32Array(termCount);
+  for (const posting of index.postings) {
+    for (let i = 0; i < termCount; i++) {
+      const ec = posting.exact[i];
+      if (ec !== undefined && (keepStopWords ? ec.all : ec.kept) > 0)
+        exactDf[i] = (exactDf[i] ?? 0) + 1;
+      const sc = posting.stem[i];
+      if (sc !== undefined && (keepStopWords ? sc.all : sc.kept) > 0)
+        stemDf[i] = (stemDf[i] ?? 0) + 1;
+    }
+  }
+  const exactIdf = new Float64Array(termCount);
+  const stemIdf = new Float64Array(termCount);
+  for (let i = 0; i < termCount; i++) {
+    const ed = exactDf[i] ?? 0;
+    const sd = stemDf[i] ?? 0;
+    exactIdf[i] = Math.log(1 + (n - ed + 0.5) / (ed + 0.5));
+    stemIdf[i] = Math.log(1 + (n - sd + 0.5) / (sd + 0.5));
+  }
 
   const scored: IndexedScore[] = [];
   for (const posting of index.postings) {
     const length = keepStopWords ? posting.lengthAll : posting.lengthKept;
     const norm = K1 * (1 - B + (B * length) / avgdl);
-    const termScore = (termIdf: number, tf: number) => (termIdf * tf * (K1 + 1)) / (tf + norm);
     let score = 0;
-    for (let i = 0; i < terms.length; i++) {
-      const exactF = f(posting.exact[i]);
+    for (let i = 0; i < termCount; i++) {
+      const ec = posting.exact[i];
+      const exactF = ec === undefined ? 0 : keepStopWords ? ec.all : ec.kept;
       if (exactF > 0) {
-        score += termScore(exactIdf[i] as number, exactF);
+        score += ((exactIdf[i] ?? 0) * exactF * (K1 + 1)) / (exactF + norm);
         continue;
       }
-      const stemF = f(posting.stem[i]);
-      if (stemF > 0) score += STEM_WEIGHT * termScore(stemIdf[i] as number, stemF);
+      const sc = posting.stem[i];
+      const stemF = sc === undefined ? 0 : keepStopWords ? sc.all : sc.kept;
+      if (stemF > 0) {
+        score += STEM_WEIGHT * (((stemIdf[i] ?? 0) * stemF * (K1 + 1)) / (stemF + norm));
+      }
     }
     if (score > 0) scored.push({ memoryId: posting.memoryId, seq: posting.seq, score });
   }

@@ -332,4 +332,53 @@ describe("store errors exit 3 with a JSON error document", () => {
     expect(okRes.status).toBe(0);
     expect(JSON.parse(okRes.stdout).ok).toBe(true);
   });
+
+  cliTest(
+    "mcp closes its SQLite store and runs final WAL scrub when stdin rejects (M6)",
+    async () => {
+      withStore();
+
+      const origIter = process.stdin[Symbol.asyncIterator];
+      const origErr = process.stderr.write.bind(process.stderr);
+      let stderr = "";
+      process.stderr.write = ((chunk: string | Uint8Array) => {
+        stderr += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+        return true;
+      }) as typeof process.stderr.write;
+      process.stdin[Symbol.asyncIterator] = async function* () {
+        yield* [];
+        // Mark WAL scrub pending AFTER openSqliteStore has finished open-time scrubbing, so only
+        // close-time scrubbing in `finally` can clear the marker.
+        const raw = new DatabaseSync(box.store);
+        raw.exec("UPDATE wal_scrub SET redacted = redacted + 1 WHERE id = 1");
+        raw.close();
+        throw new Error("simulated stdin failure");
+      };
+      try {
+        const status = await cliMain(
+          ["mcp"],
+          { RELEMBRA_HOME: box.relembraHome, RELEMBRA_SCOPE: box.scope },
+          box.repo,
+        );
+        expect(status).toBe(3);
+        expect(stderr).toContain("simulated stdin failure");
+      } finally {
+        process.stdin[Symbol.asyncIterator] = origIter;
+        process.stderr.write = origErr;
+      }
+
+      const check = new DatabaseSync(box.store);
+      try {
+        const row = check
+          .prepare("SELECT redacted, scrubbed FROM wal_scrub WHERE id = 1")
+          .get() as {
+          redacted: number;
+          scrubbed: number;
+        };
+        expect(row.scrubbed).toBeGreaterThanOrEqual(row.redacted);
+      } finally {
+        check.close();
+      }
+    },
+  );
 });

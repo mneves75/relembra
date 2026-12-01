@@ -19,6 +19,12 @@ import type {
   StoreTransaction,
 } from "../ports.js";
 import {
+  hasSufficientWakeCandidates,
+  MAX_ID_BYTES,
+  MAX_SCOPE_BYTES,
+  utf8Bytes,
+} from "../render.js";
+import {
   checkBusyTimeout,
   createOwnerOnly,
   isBusy,
@@ -131,12 +137,24 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
     selectCheckpoint,
     upsertCheckpoint,
     selectLive,
+    selectLiveSummaries,
+    selectLiveSummariesOne,
+    selectBadMetadataByPositions,
+    selectBadSummary,
+    selectBadSummaryOne,
+    selectWakeTopByScope,
+    selectWakeScanByScope,
+    selectMemoriesByPositions,
   } = prepared;
 
   // One handle runs one thing at a time: a transaction's work can await, and anything else on
   // this connection meanwhile would join its transaction or read its uncommitted writes.
+  type HandleState = "open" | "closing" | "closed";
+  type ScrubPhase = "reading_mark" | "truncating" | "clearing_mark" | "retruncating" | "checked";
+  type ScrubRow = { redacted: number; scrubbed: number };
+
   let queue: Promise<unknown> = Promise.resolve();
-  let closed = false;
+  let handleState: HandleState = "open";
   let closing: Promise<void> | undefined;
   // A committed redaction's old page images may still sit in the WAL. The wal_scrub row counts
   // redactions (`redacted`, raised by each redaction's own transaction) and the count the WAL was
@@ -146,7 +164,6 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
   // succeeds. A scrubber reads `redacted` before truncating and raises `scrubbed` only to that
   // value, so a redaction committed after its truncation stays pending. Then it truncates once
   // more, so the row's own update leaves no frame behind either.
-  type ScrubRow = { redacted: number; scrubbed: number };
   const scrubRow = async () =>
     (await withBusyRetry(busyTimeoutMs, () => selectScrub.get())) as ScrubRow;
   const pendingIn = (row: ScrubRow | undefined) => row !== undefined && row.redacted > row.scrubbed;
@@ -155,13 +172,33 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
   const maybeMarked = () => marked().catch(() => true);
   /** Truncates the WAL and records it; resolves whether a scrub is still pending. Never rejects. */
   const scrubWal = async (): Promise<boolean> => {
-    const before = await scrubRow().catch(() => undefined);
-    if ((await truncateWal(checkpoint, busyTimeoutMs)) && before !== undefined) {
-      try {
-        await withBusyRetry(busyTimeoutMs, () => clearScrub.run(before.redacted));
-        await truncateWal(checkpoint, busyTimeoutMs);
-      } catch {
-        // `scrubbed` stays behind, and the next commit, close or open truncates again: harmless.
+    let phase: ScrubPhase = "reading_mark";
+    let before: ScrubRow | undefined;
+    while (phase !== "checked") {
+      switch (phase) {
+        case "reading_mark":
+          before = await scrubRow().catch(() => undefined);
+          phase = "truncating";
+          break;
+        case "truncating":
+          phase =
+            (await truncateWal(checkpoint, busyTimeoutMs)) && before !== undefined
+              ? "clearing_mark"
+              : "checked";
+          break;
+        case "clearing_mark":
+          try {
+            await withBusyRetry(busyTimeoutMs, () => clearScrub.run((before as ScrubRow).redacted));
+            phase = "retruncating";
+          } catch {
+            // `scrubbed` stays behind, and the next commit, close or open truncates again: harmless.
+            phase = "checked";
+          }
+          break;
+        case "retruncating":
+          await truncateWal(checkpoint, busyTimeoutMs);
+          phase = "checked";
+          break;
       }
     }
     return maybeMarked();
@@ -171,10 +208,25 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
     .then((pending) => (pending ? scrubWal() : undefined))
     .catch(() => undefined);
   const enqueue = <T>(run: () => Promise<T>): Promise<T> => {
-    if (closed) return Promise.reject(new Error("the store is closed"));
+    if (handleState !== "open") return Promise.reject(new Error("the store is closed"));
     const next = queue.then(run);
     queue = next.catch(() => undefined);
     return next;
+  };
+  const beginClose = (): Promise<void> => {
+    if (handleState !== "open") return closing as Promise<void>;
+    handleState = "closing";
+    closing = (async () => {
+      try {
+        await queue;
+        const pending = (await maybeMarked()) && (await scrubWal());
+        db.close();
+        if (pending) throw new WalScrubError(options.path);
+      } finally {
+        handleState = "closed";
+      }
+    })();
+    return closing;
   };
 
   return {
@@ -415,6 +467,148 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
       );
     },
 
+    briefCandidates({ scopes, terms: queryTerms, keepStopWords, maxEntries }) {
+      const unique = scopes.length <= 1 ? scopes : [...new Set(scopes)];
+      if (unique.length === 0 || queryTerms.length === 0) {
+        return Promise.resolve({ ranked: [], summaries: [] });
+      }
+      const single = unique.length === 1 ? unique[0] : undefined;
+      return enqueue(() =>
+        withBusyRetry(busyTimeoutMs, () => {
+          db.exec("BEGIN");
+          try {
+            const { hits, matchedPositions } = terms.findTopWithMatched(
+              unique,
+              queryTerms,
+              keepStopWords,
+              maxEntries,
+            );
+            if (hits.length === 0) {
+              db.exec("COMMIT");
+              return { ranked: [], summaries: [] };
+            }
+            if (selectBadMetadataByPositions.get(JSON.stringify(matchedPositions)) !== undefined) {
+              db.exec("COMMIT");
+              return undefined;
+            }
+            const rows = selectMemoriesByPositions.all(
+              JSON.stringify(hits.map((hit) => hit.position)),
+            ) as unknown as WakeRow[];
+            const byPos = new Map(rows.map((row) => [row.position, row]));
+            const ranked = hits.flatMap((hit) => {
+              const row = byPos.get(hit.position);
+              return row === undefined ? [] : [memoryFromRow(row)];
+            });
+            if (hits.length < maxEntries) {
+              const summaryRows = (single !== undefined
+                ? selectLiveSummariesOne.all(single)
+                : selectLiveSummaries.all(JSON.stringify(unique))) as unknown as MemoryRow[];
+              db.exec("COMMIT");
+              return { ranked, summaries: summaryRows.map(memoryFromRow) };
+            }
+            const badSummary =
+              single !== undefined
+                ? selectBadSummaryOne.get(single)
+                : selectBadSummary.get(JSON.stringify(unique));
+            db.exec("COMMIT");
+            if (badSummary !== undefined) return undefined;
+            return { ranked, summaries: [] };
+          } catch (error) {
+            if (db.isTransaction) db.exec("ROLLBACK");
+            throw error;
+          }
+        }),
+      );
+    },
+
+    wakeCandidates({ scopes, maxEntries }) {
+      const unique = scopes.length <= 1 ? scopes : [...new Set(scopes)];
+      if (unique.length === 0) return Promise.resolve([]);
+      const fetchLimit = maxEntries + 32;
+      return enqueue(() =>
+        withBusyRetry(busyTimeoutMs, () => {
+          db.exec("BEGIN");
+          try {
+            const byId = new Map<string, Memory>();
+            const frontier: WakeRow[] = [];
+            const cursorPos = new Map<string, number>();
+            for (const scope of unique) {
+              const rows = selectWakeTopByScope.all(scope, fetchLimit) as unknown as WakeRow[];
+              for (const row of rows) frontier.push(row);
+              const last = rows.at(-1);
+              if (rows.length === fetchLimit && last !== undefined) {
+                cursorPos.set(scope, last.position);
+              }
+            }
+            if (cursorPos.size === 0) {
+              db.exec("COMMIT");
+              for (const row of frontier) byId.set(row.id, memoryFromRow(row));
+              return [...byId.values()];
+            }
+            frontier.sort((a, b) =>
+              a.seq !== b.seq ? b.seq - a.seq : a.id === b.id ? 0 : a.id < b.id ? -1 : 1,
+            );
+            const cutoffRow = frontier[Math.min(frontier.length, fetchLimit) - 1];
+            if (cutoffRow === undefined) {
+              db.exec("COMMIT");
+              return undefined;
+            }
+            const cutoffSeq = cutoffRow.seq;
+            for (const row of frontier) {
+              if (hasBadMetadataRow(row)) {
+                db.exec("COMMIT");
+                return undefined;
+              }
+              byId.set(row.id, memoryFromRow(row));
+            }
+            for (const [scope, minPos] of cursorPos) {
+              const rows = selectWakeScanByScope.all(
+                scope,
+                minPos,
+                cutoffSeq,
+              ) as unknown as WakeRow[];
+              for (const row of rows) {
+                if (hasBadMetadataRow(row)) {
+                  db.exec("COMMIT");
+                  return undefined;
+                }
+                if (!byId.has(row.id)) byId.set(row.id, memoryFromRow(row));
+              }
+            }
+            const missingSources = new Set<string>();
+            for (const memory of byId.values()) {
+              if (memory.sources === undefined) continue;
+              for (const src of memory.sources) {
+                if (!byId.has(src.memoryId)) missingSources.add(src.memoryId);
+              }
+            }
+            if (missingSources.size > 0) {
+              const sourceRows = selectLiveByIds.all(
+                JSON.stringify([...missingSources]),
+                JSON.stringify(unique),
+              ) as unknown as MemoryRow[];
+              for (const row of sourceRows) {
+                if (hasBadMetadataRow(row)) {
+                  db.exec("COMMIT");
+                  return undefined;
+                }
+                if (!byId.has(row.id)) byId.set(row.id, memoryFromRow(row));
+              }
+            }
+            db.exec("COMMIT");
+            const candidates = [...byId.values()];
+            if (!hasSufficientWakeCandidates(candidates, maxEntries, cutoffSeq)) {
+              return undefined;
+            }
+            return candidates;
+          } catch (error) {
+            if (db.isTransaction) db.exec("ROLLBACK");
+            throw error;
+          }
+        }),
+      );
+    },
+
     findByTerms({ scopes, terms: queryTerms, choose }) {
       const unique = [...new Set(scopes)];
       return enqueue(() =>
@@ -441,16 +635,36 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
       );
     },
 
+    findTopByTerms({ scopes, terms: queryTerms, keepStopWords, limit }) {
+      const unique = scopes.length <= 1 ? scopes : [...new Set(scopes)];
+      return enqueue(() =>
+        withBusyRetry(busyTimeoutMs, () => {
+          db.exec("BEGIN");
+          try {
+            const hits = terms.findTop(unique, queryTerms, keepStopWords, limit);
+            if (hits.length === 0) {
+              db.exec("COMMIT");
+              return [];
+            }
+            const rows = selectMemoriesByPositions.all(
+              JSON.stringify(hits.map((hit) => hit.position)),
+            ) as unknown as WakeRow[];
+            db.exec("COMMIT");
+            const byPos = new Map(rows.map((row) => [row.position, row]));
+            return hits.flatMap((hit) => {
+              const row = byPos.get(hit.position);
+              return row === undefined ? [] : [{ memory: memoryFromRow(row), score: hit.score }];
+            });
+          } catch (error) {
+            if (db.isTransaction) db.exec("ROLLBACK");
+            throw error;
+          }
+        }),
+      );
+    },
+
     close() {
-      if (closing !== undefined) return closing;
-      closed = true;
-      closing = (async () => {
-        await queue;
-        const pending = (await maybeMarked()) && (await scrubWal());
-        db.close();
-        if (pending) throw new WalScrubError(options.path);
-      })();
-      return closing;
+      return beginClose();
     },
 
     walScrubPending() {
@@ -498,9 +712,14 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
   const selectTombstone = db.prepare("SELECT id, scope, seq FROM tombstones WHERE id = ?");
   const selectDerived = db.prepare(`
     SELECT id FROM memories
-    WHERE (sources IS NOT NULL
-        AND EXISTS (SELECT 1 FROM json_each(memories.sources) WHERE json_extract(value, '$.memoryId') = ?1))
-      OR (origin IS NOT NULL AND json_extract(origin, '$.memoryId') = ?1)
+    WHERE position IN (
+      SELECT position FROM memories
+      WHERE sources IS NOT NULL
+        AND EXISTS (SELECT 1 FROM json_each(memories.sources) WHERE json_extract(value, '$.memoryId') = ?1)
+      UNION
+      SELECT position FROM memories
+      WHERE origin IS NOT NULL AND json_extract(origin, '$.memoryId') = ?1
+    )
     ORDER BY position
   `);
   const selectExpiring = db.prepare(
@@ -591,6 +810,68 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
     FROM memories
     WHERE scope IN (SELECT value FROM json_each(?)) AND status = 'live'
   `);
+  const selectLiveSummaries = db.prepare(`
+    SELECT ${MEMORY_COLUMNS}
+    FROM memories
+    WHERE scope IN (SELECT value FROM json_each(?)) AND status = 'live' AND sources IS NOT NULL
+  `);
+  const selectLiveSummariesOne = db.prepare(`
+    SELECT ${MEMORY_COLUMNS}
+    FROM memories
+    WHERE scope = ? AND status = 'live' AND sources IS NOT NULL
+  `);
+  const badMetadataPredicate = `
+    length(CAST(id AS BLOB)) = 0 OR length(CAST(id AS BLOB)) > 128
+    OR length(CAST(scope AS BLOB)) = 0 OR length(CAST(scope AS BLOB)) > 256
+    OR revision_number < 1 OR revision_number > 9007199254740991
+    OR revised_at < -8640000000000000 OR revised_at > 8640000000000000
+  `;
+  const selectBadMetadataByPositions = db.prepare(`
+    SELECT 1 AS x
+    FROM memories
+    WHERE position IN (SELECT value FROM json_each(?))
+      AND (${badMetadataPredicate})
+    LIMIT 1
+  `);
+  const selectBadSummary = db.prepare(`
+    SELECT 1 AS x
+    FROM memories
+    WHERE scope IN (SELECT value FROM json_each(?))
+      AND status = 'live'
+      AND sources IS NOT NULL
+      AND (${badMetadataPredicate})
+    LIMIT 1
+  `);
+  const selectBadSummaryOne = db.prepare(`
+    SELECT 1 AS x
+    FROM memories
+    WHERE scope = ?
+      AND status = 'live'
+      AND sources IS NOT NULL
+      AND (${badMetadataPredicate})
+    LIMIT 1
+  `);
+  const selectWakeTopByScope = db.prepare(`
+    SELECT position, ${MEMORY_COLUMNS}
+    FROM memories
+    WHERE scope = ? AND status = 'live'
+    ORDER BY position DESC
+    LIMIT ?
+  `);
+  const selectWakeScanByScope = db.prepare(`
+    SELECT position, ${MEMORY_COLUMNS}
+    FROM memories
+    WHERE scope = ? AND status = 'live'
+      AND (sources IS NOT NULL
+        OR pinned = 1
+        OR (position < ? AND seq >= ?)
+        OR ${badMetadataPredicate})
+  `);
+  const selectMemoriesByPositions = db.prepare(`
+    SELECT position, ${MEMORY_COLUMNS}
+    FROM memories
+    WHERE position IN (SELECT value FROM json_each(?))
+  `);
   return {
     insertEvent,
     upsertMemory,
@@ -631,6 +912,14 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
     selectCheckpoint,
     upsertCheckpoint,
     selectLive,
+    selectLiveSummaries,
+    selectLiveSummariesOne,
+    selectBadMetadataByPositions,
+    selectBadSummary,
+    selectBadSummaryOne,
+    selectWakeTopByScope,
+    selectWakeScanByScope,
+    selectMemoriesByPositions,
   };
 }
 
@@ -728,6 +1017,23 @@ interface MemoryRow {
   readonly superseded_by: string | null;
   readonly sources: string | null;
   readonly origin: string | null;
+}
+
+interface WakeRow extends MemoryRow {
+  readonly position: number;
+}
+
+function hasBadMetadataRow(row: MemoryRow): boolean {
+  return (
+    row.id === "" ||
+    (row.id.length * 3 > MAX_ID_BYTES && utf8Bytes(row.id) > MAX_ID_BYTES) ||
+    row.scope === "" ||
+    (row.scope.length * 3 > MAX_SCOPE_BYTES && utf8Bytes(row.scope) > MAX_SCOPE_BYTES) ||
+    !Number.isSafeInteger(row.revision_number) ||
+    row.revision_number < 1 ||
+    !Number.isFinite(row.revised_at) ||
+    Math.abs(row.revised_at) > 8.64e15
+  );
 }
 
 interface TombstoneRow {

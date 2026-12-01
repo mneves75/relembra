@@ -17,6 +17,8 @@ import type {
   Store,
   StoreTransaction,
 } from "../ports.js";
+import { scoreIndex } from "../ranking.js";
+import { hasSufficientWakeCandidates } from "../render.js";
 import { type SqlClient, type SqlQuery, sqlState } from "./client.js";
 import { MIGRATIONS, migrate, quoted } from "./migrations.js";
 import { derivedQuery } from "./queries.js";
@@ -143,6 +145,7 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
       // before the lock wait, and locking an unchanged row does not refresh it, so a fence a
       // takeover advanced meanwhile would read as it was.
       await q.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+      await q.query("SET LOCAL search_path = pg_catalog, pg_temp");
       await q.query(`SET LOCAL lock_timeout = '${lockTimeoutMs}ms'`);
       await q.query(`SELECT id FROM ${s}.store_lock WHERE id = 1 FOR UPDATE`);
       let open = true;
@@ -159,14 +162,14 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
       const tx: StoreTransaction = {
         async now() {
           const [row] = await use().query<{ now: unknown }>(
-            "SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now",
+            "SELECT pg_catalog.floor(extract(epoch FROM pg_catalog.clock_timestamp()) OPERATOR(pg_catalog.*) 1000::numeric)::bigint AS now",
           );
           return Number(row?.now);
         },
         async append(event) {
           const [row] = await write().query<{ seq: unknown }>(
             `INSERT INTO ${s}.events (seq, kind, memory_id, scope, body)
-             SELECT coalesce(max(seq), 0) + 1, $1::text, $2::text, $3::text, $4::text FROM ${s}.events
+             SELECT coalesce(pg_catalog.max(seq), 0) + 1, $1::text, $2::text, $3::text, $4::text FROM ${s}.events
              RETURNING seq`,
             [event.kind, event.memoryId, event.scope, JSON.stringify(event)],
           );
@@ -272,7 +275,7 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
           await handle.query(
             `INSERT INTO ${s}.erasure_pending (seq, carrier_id, carrier_kind)
              SELECT $1::bigint, c.value ->> 'id', c.value ->> 'kind'
-             FROM jsonb_array_elements($2::text::jsonb) AS c(value)`,
+             FROM pg_catalog.jsonb_array_elements($2::text::jsonb) AS c(value)`,
             [work.seq, JSON.stringify(carriers)],
           );
         },
@@ -282,9 +285,10 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
             // Exclusive until this transaction ends: a recorder holds the shared lock from before
             // its insert until its commit, so every recording either committed before this read
             // or commits after this transaction, and then finds the tombstone.
-            await handle.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
-              exposureLock,
-            ]);
+            await handle.query(
+              "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1::text, 0::bigint))",
+              [exposureLock],
+            );
             exposuresLocked = true;
           }
           const rows = await handle.query<{ carrier_id: string; carrier_kind: string }>(
@@ -375,6 +379,15 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
   const snapshot = <T>(read: (q: SqlQuery) => Promise<T>) =>
     client.transaction(async (q) => {
       await q.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+      await q.query("SET LOCAL search_path = pg_catalog, pg_temp");
+      return read(q);
+    });
+
+  /** A single-statement read with search_path pinned so no user schema can hijack operators. */
+  const readOnly = <T>(read: (q: SqlQuery) => Promise<T>) =>
+    client.transaction(async (q) => {
+      await q.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ ONLY");
+      await q.query("SET LOCAL search_path = pg_catalog, pg_temp");
       return read(q);
     });
 
@@ -407,25 +420,157 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
     },
 
     async recall({ scopes, limit, retracted = [] }) {
-      const rows = await client.query<MemoryRow>(
-        `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
-         WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb))
-           AND (status = 'live'
-             OR (status = 'retracted' AND scope IN (SELECT jsonb_array_elements_text($2::text::jsonb))))
-         ORDER BY position DESC
-         LIMIT $3::bigint`,
-        [JSON.stringify(scopes), JSON.stringify(retracted), limit],
+      const rows = await readOnly((q) =>
+        q.query<MemoryRow>(
+          `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
+           WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
+             AND (status = 'live'
+               OR (status = 'retracted' AND scope IN (SELECT pg_catalog.jsonb_array_elements_text($2::text::jsonb))))
+           ORDER BY position DESC
+           LIMIT $3::bigint`,
+          [JSON.stringify(scopes), JSON.stringify(retracted), limit],
+        ),
       );
       return rows.map(memoryFromRow);
     },
 
     async liveMemories({ scopes }) {
-      const rows = await client.query<MemoryRow>(
-        `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
-         WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb)) AND status = 'live'`,
-        [JSON.stringify(scopes)],
+      const rows = await readOnly((q) =>
+        q.query<MemoryRow>(
+          `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
+           WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb)) AND status = 'live'`,
+          [JSON.stringify(scopes)],
+        ),
       );
       return rows.map(memoryFromRow);
+    },
+
+    async briefCandidates({ scopes, terms, keepStopWords, maxEntries }) {
+      const unique = scopes.length <= 1 ? scopes : [...new Set(scopes)];
+      if (unique.length === 0 || terms.length === 0) return { ranked: [], summaries: [] };
+      const scopesJson = JSON.stringify(unique);
+      return snapshot(async (q) => {
+        const index = await readIndex(q, s, unique, terms);
+        const scored = scoreIndex({ terms, keepStopWords }, index);
+        if (scored.length === 0) return { ranked: [], summaries: [] };
+        const badMatched = await q.query<{ x: number }>(
+          `SELECT 1 AS x FROM ${s}.memories
+           WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
+             AND status = 'live'
+             AND id IN (SELECT pg_catalog.jsonb_array_elements_text($2::text::jsonb))
+             AND (pg_catalog.char_length(id) = 0 OR pg_catalog.octet_length(id) > 128
+               OR pg_catalog.char_length(scope) = 0 OR pg_catalog.octet_length(scope) > 256
+               OR revision_number < 1
+               OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)
+           LIMIT 1`,
+          [scopesJson, JSON.stringify(scored.map((hit) => hit.memoryId))],
+        );
+        if (badMatched.length > 0) return undefined;
+        const topIds = scored.slice(0, maxEntries).map((hit) => hit.memoryId);
+        const loaded = await q.query<MemoryRow>(
+          `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
+           WHERE id IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
+             AND scope IN (SELECT pg_catalog.jsonb_array_elements_text($2::text::jsonb))
+             AND status = 'live'`,
+          [JSON.stringify(topIds), scopesJson],
+        );
+        const byId = new Map(loaded.map((row) => [row.id, row]));
+        const ranked = topIds.flatMap((id) => {
+          const row = byId.get(id);
+          return row === undefined ? [] : [memoryFromRow(row)];
+        });
+        if (scored.length < maxEntries) {
+          const summaryRows = await q.query<MemoryRow>(
+            `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
+             WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
+               AND status = 'live'
+               AND sources IS NOT NULL`,
+            [scopesJson],
+          );
+          return { ranked, summaries: summaryRows.map(memoryFromRow) };
+        }
+        const badSummary = await q.query<{ x: number }>(
+          `SELECT 1 AS x FROM ${s}.memories
+           WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
+             AND status = 'live'
+             AND sources IS NOT NULL
+             AND (pg_catalog.char_length(id) = 0 OR pg_catalog.octet_length(id) > 128
+               OR pg_catalog.char_length(scope) = 0 OR pg_catalog.octet_length(scope) > 256
+               OR revision_number < 1
+               OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)
+           LIMIT 1`,
+          [scopesJson],
+        );
+        if (badSummary.length > 0) return undefined;
+        return { ranked, summaries: [] };
+      });
+    },
+
+    async wakeCandidates({ scopes, maxEntries }) {
+      const unique = scopes.length <= 1 ? scopes : [...new Set(scopes)];
+      if (unique.length === 0) return [];
+      const scopesJson = JSON.stringify(unique);
+      const fetchLimit = maxEntries + 32;
+      return snapshot(async (q) => {
+        const bad = await q.query<{ x: number }>(
+          `SELECT 1 AS x FROM ${s}.memories
+           WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
+             AND status = 'live'
+             AND (pg_catalog.char_length(id) = 0 OR pg_catalog.octet_length(id) > 128
+               OR pg_catalog.char_length(scope) = 0 OR pg_catalog.octet_length(scope) > 256
+               OR revision_number < 1
+               OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)
+           LIMIT 1`,
+          [scopesJson],
+        );
+        if (bad.length > 0) return undefined;
+        const top = await q.query<MemoryRow>(
+          `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
+           WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb)) AND status = 'live'
+           ORDER BY seq DESC
+           FETCH FIRST ($2::bigint) ROWS WITH TIES`,
+          [scopesJson, fetchLimit],
+        );
+        if (top.length < fetchLimit) return top.map(memoryFromRow);
+        const cutoffRow = top.at(-1);
+        if (cutoffRow === undefined) return undefined;
+        const cutoffSeq = Number(cutoffRow.seq);
+        const pinnedOrSummaries = await q.query<MemoryRow>(
+          `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
+           WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
+             AND status = 'live'
+             AND (sources IS NOT NULL OR pinned = true)`,
+          [scopesJson],
+        );
+        const byId = new Map<string, Memory>();
+        for (const row of top) byId.set(row.id, memoryFromRow(row));
+        for (const row of pinnedOrSummaries) {
+          if (!byId.has(row.id)) byId.set(row.id, memoryFromRow(row));
+        }
+        const missingSources = new Set<string>();
+        for (const memory of byId.values()) {
+          if (memory.sources === undefined) continue;
+          for (const src of memory.sources) {
+            if (!byId.has(src.memoryId)) missingSources.add(src.memoryId);
+          }
+        }
+        if (missingSources.size > 0) {
+          const sourceRows = await q.query<MemoryRow>(
+            `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
+             WHERE id IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
+               AND scope IN (SELECT pg_catalog.jsonb_array_elements_text($2::text::jsonb))
+               AND status = 'live'`,
+            [JSON.stringify([...missingSources]), scopesJson],
+          );
+          for (const row of sourceRows) {
+            if (!byId.has(row.id)) byId.set(row.id, memoryFromRow(row));
+          }
+        }
+        const candidates = [...byId.values()];
+        return hasSufficientWakeCandidates(candidates, maxEntries, cutoffSeq)
+          ? candidates
+          : undefined;
+      });
     },
 
     async findByTerms({ scopes, terms, choose }) {
@@ -434,8 +579,8 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
         const picked = choose(await readIndex(q, s, unique, terms));
         const loaded = await q.query<MemoryRow>(
           `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
-           WHERE id IN (SELECT jsonb_array_elements_text($1::text::jsonb))
-             AND scope IN (SELECT jsonb_array_elements_text($2::text::jsonb))
+           WHERE id IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
+             AND scope IN (SELECT pg_catalog.jsonb_array_elements_text($2::text::jsonb))
              AND status = 'live'`,
           [JSON.stringify(picked), JSON.stringify(unique)],
         );
@@ -449,8 +594,10 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
     },
 
     async erasures() {
-      const rows = await client.query<{ seq: unknown; memory_id: string; carriers: string }>(
-        `SELECT seq, memory_id, carriers FROM ${s}.erasure_outbox ORDER BY seq`,
+      const rows = await readOnly((q) =>
+        q.query<{ seq: unknown; memory_id: string; carriers: string }>(
+          `SELECT seq, memory_id, carriers FROM ${s}.erasure_outbox ORDER BY seq`,
+        ),
       );
       return rows.map(
         (row): ErasureWork => ({
@@ -463,19 +610,21 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
 
     async pendingErasures({ after = 0, limit }) {
       // The page's seqs come from the primary key; only pending rows are read.
-      const rows = await client.query<{
-        seq: unknown;
-        memory_id: string;
-        carrier_id: string;
-        carrier_kind: string;
-      }>(
-        `SELECT p.seq, o.memory_id, p.carrier_id, p.carrier_kind
-         FROM ${s}.erasure_pending AS p JOIN ${s}.erasure_outbox AS o ON o.seq = p.seq
-         WHERE p.seq IN (
-           SELECT DISTINCT seq FROM ${s}.erasure_pending
-           WHERE seq > $1::bigint ORDER BY seq LIMIT $2::bigint)
-         ORDER BY p.seq, p.carrier_id COLLATE "C"`,
-        [after, limit],
+      const rows = await readOnly((q) =>
+        q.query<{
+          seq: unknown;
+          memory_id: string;
+          carrier_id: string;
+          carrier_kind: string;
+        }>(
+          `SELECT p.seq, o.memory_id, p.carrier_id, p.carrier_kind
+           FROM ${s}.erasure_pending AS p JOIN ${s}.erasure_outbox AS o ON o.seq = p.seq
+           WHERE p.seq IN (
+             SELECT DISTINCT seq FROM ${s}.erasure_pending
+             WHERE seq > $1::bigint ORDER BY seq LIMIT $2::bigint)
+           ORDER BY p.seq, p.carrier_id COLLATE "C"`,
+          [after, limit],
+        ),
       );
       const work: { seq: number; memoryId: string; carriers: Carrier[] }[] = [];
       for (const row of rows) {
@@ -489,19 +638,23 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
     },
 
     async pendingErasureCount() {
-      const [row] = await client.query<{ work: unknown; carriers: unknown }>(
-        `SELECT count(DISTINCT seq) AS work, count(*) AS carriers FROM ${s}.erasure_pending`,
+      const [row] = await readOnly((q) =>
+        q.query<{ work: unknown; carriers: unknown }>(
+          `SELECT pg_catalog.count(DISTINCT seq) AS work, pg_catalog.count(*) AS carriers FROM ${s}.erasure_pending`,
+        ),
       );
       return { work: Number(row?.work ?? 0), carriers: Number(row?.carriers ?? 0) };
     },
 
     async settlements() {
-      const rows = await client.query<{
-        seq: unknown;
-        carrier_id: string;
-        status: string;
-        settled_at: unknown;
-      }>(`SELECT seq, carrier_id, status, settled_at FROM ${s}.erasure_deliveries`);
+      const rows = await readOnly((q) =>
+        q.query<{
+          seq: unknown;
+          carrier_id: string;
+          status: string;
+          settled_at: unknown;
+        }>(`SELECT seq, carrier_id, status, settled_at FROM ${s}.erasure_deliveries`),
+      );
       return rows.map(
         (row): CarrierSettlement => ({
           seq: Number(row.seq),
@@ -521,21 +674,23 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
         try {
           const redacted = await client.transaction(async (q) => {
             await q.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+            await q.query("SET LOCAL search_path = pg_catalog, pg_temp");
             await q.query(`SET LOCAL lock_timeout = '${lockTimeoutMs}ms'`);
-            await q.query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1::text, 0))", [
-              exposureLock,
-            ]);
+            await q.query(
+              "SELECT pg_catalog.pg_advisory_xact_lock_shared(pg_catalog.hashtextextended($1::text, 0::bigint))",
+              [exposureLock],
+            );
             await q.query(
               `INSERT INTO ${s}.exposures (carrier_id, memory_id, carrier_kind, first_seen)
                SELECT $1::text, value, $2::text, $3::bigint
-               FROM jsonb_array_elements_text($4::text::jsonb) AS value
+               FROM pg_catalog.jsonb_array_elements_text($4::text::jsonb) AS value
                ON CONFLICT (carrier_id, memory_id) DO NOTHING`,
               [carrier.id, carrier.kind, at, ids],
             );
             // A new statement, so it reads every redaction committed before this lock was granted.
             return q.query<{ id: string }>(
               `SELECT id FROM ${s}.tombstones
-               WHERE id IN (SELECT jsonb_array_elements_text($1::text::jsonb))`,
+               WHERE id IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))`,
               [ids],
             );
           });
@@ -551,11 +706,13 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
     },
 
     async events({ scopes }) {
-      const rows = await client.query<{ seq: unknown; body: string }>(
-        `SELECT seq, body FROM ${s}.events
-         WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb))
-         ORDER BY seq`,
-        [JSON.stringify(scopes)],
+      const rows = await readOnly((q) =>
+        q.query<{ seq: unknown; body: string }>(
+          `SELECT seq, body FROM ${s}.events
+           WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
+           ORDER BY seq`,
+          [JSON.stringify(scopes)],
+        ),
       );
       return rows.map((row) => ({ ...JSON.parse(row.body), seq: Number(row.seq) }) as Event);
     },

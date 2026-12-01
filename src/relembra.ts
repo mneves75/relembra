@@ -65,10 +65,13 @@ import {
   DEFAULT_BUDGET_BYTES,
   findEntries,
   fitRendering,
+  frameBytes,
   identityEgress,
   isSummary,
   MAX_ID_BYTES,
   MAX_SCOPE_BYTES,
+  MIN_INDEX_LINE_BYTES,
+  MIN_MEMORY_LINE_BYTES,
   newestFirst,
   type Rendering,
   trustOf,
@@ -466,6 +469,16 @@ export function createRelembra<Context>(options: RelembraOptions<Context>): Rele
     if (parsed.terms.length === 0) return [];
     // Each scope once: a scope listed twice must not count its memories twice in N.
     const scopes = [...new Set(scope === undefined ? principal.readable : [scope])];
+    if (store.findTopByTerms !== undefined) {
+      return [
+        ...(await store.findTopByTerms({
+          scopes,
+          terms: parsed.terms,
+          keepStopWords: parsed.keepStopWords,
+          limit,
+        })),
+      ];
+    }
     const scores = new Map<MemoryId, number>();
     const memories = await store.findByTerms({
       scopes,
@@ -960,7 +973,13 @@ export function createRelembra<Context>(options: RelembraOptions<Context>): Rele
       const budgetBytes = checkBudget(input.budgetBytes ?? DEFAULT_BUDGET_BYTES);
       const scopes = scope === undefined ? principal.readable : [scope];
       return exposed(carrier, async () => {
-        const ordered = wakeOrder(await store.liveMemories({ scopes }));
+        const maxEntries =
+          Math.floor(Math.max(0, budgetBytes - frameBytes("wake")) / MIN_INDEX_LINE_BYTES) + 1;
+        const candidates =
+          store.wakeCandidates !== undefined
+            ? await store.wakeCandidates({ scopes, maxEntries })
+            : undefined;
+        const ordered = wakeOrder(candidates ?? (await store.liveMemories({ scopes })));
         const entries = wakeEntries(ordered, budgetBytes);
         return fitRendering("wake", entries, budgetBytes, egress, principal);
       });
@@ -981,6 +1000,34 @@ export function createRelembra<Context>(options: RelembraOptions<Context>): Rele
       }
       const scopes = scope === undefined ? principal.readable : [scope];
       return exposed(carrier, async () => {
+        if (store.briefCandidates !== undefined) {
+          const parsed = parseQuery(topic);
+          if (parsed.terms.length === 0) {
+            return fitRendering("brief", [], budgetBytes, egress, principal);
+          }
+          const uniqueScopes = [...new Set(scopes)];
+          if (uniqueScopes.length === 0) {
+            return fitRendering("brief", [], budgetBytes, egress, principal);
+          }
+          // Every valid rendered `<memory>` line plus newline is >= MIN_MEMORY_LINE_BYTES, so at
+          // most `maxEntries` ranked memories can contribute to the budget.
+          const maxEntries =
+            Math.floor(Math.max(0, budgetBytes - frameBytes("brief")) / MIN_MEMORY_LINE_BYTES) + 1;
+          const candidates = await store.briefCandidates({
+            scopes: uniqueScopes,
+            terms: parsed.terms,
+            keepStopWords: parsed.keepStopWords,
+            maxEntries,
+          });
+          if (candidates !== undefined) {
+            const summaries =
+              candidates.ranked.length > 0 && candidates.ranked.length < maxEntries
+                ? briefSummaries(candidates.ranked, candidates.summaries)
+                : [];
+            const entries = briefEntries(candidates.ranked, summaries, budgetBytes);
+            return fitRendering("brief", entries, budgetBytes, egress, principal);
+          }
+        }
         const live = hasTokens(topic) ? await store.liveMemories({ scopes }) : [];
         const ranked = rank(topic, live).map((result) => result.memory);
         const entries = briefEntries(ranked, briefSummaries(ranked, live), budgetBytes);

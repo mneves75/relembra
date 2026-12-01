@@ -17,10 +17,12 @@ import {
   LATEST_EVENT_FORMAT,
   type Memory,
   type MemoryId,
+  type NoteEvent,
   PROMOTE_FORMAT,
   type Principal,
   type PromoteEvent,
   type Provenance,
+  type RedactEvent,
   type RedactedNoteEvent,
   type RedactedPromoteEvent,
   type RedactedSummarizeEvent,
@@ -30,6 +32,7 @@ import {
   type Scope,
   type SourceRevision,
   type StoredMemory,
+  type SummarizeEvent,
   type SupersedeEvent,
   TRUSTS,
   type Trust,
@@ -524,6 +527,16 @@ function checkImportedProvenance(value: unknown, line: number): Provenance {
   }
 }
 
+/** Per-memory replay state during import, matching docs/specs/formal/TransferReplay.tla. */
+type ReplayState =
+  | "absent"
+  | "live"
+  | "retracted"
+  | "superseded"
+  | "redacted"
+  | "awaiting_tombstone"
+  | "awaiting_redact";
+
 /** A memory the file noted only in its redacted form, while its replay waits for its tombstone. */
 interface Pending {
   readonly line: number;
@@ -589,128 +602,81 @@ class Replay {
     return Object.freeze({ imported: this.imported, skipped: this.skipped, refused: [] });
   }
 
+  private replayState(memoryId: MemoryId, stored: StoredMemory | undefined): ReplayState {
+    if (this.awaitingTombstone.has(memoryId)) return "awaiting_tombstone";
+    if (this.awaitingRedact.has(memoryId)) return "awaiting_redact";
+    return stored === undefined ? "absent" : stored.status;
+  }
+
+  private storedReplayState(
+    state: ReplayState,
+    stored: StoredMemory | undefined,
+  ): Exclude<ReplayState, "awaiting_redact"> {
+    if (state !== "awaiting_redact") return state;
+    return stored === undefined ? "absent" : stored.status;
+  }
+
+  private rejectAwaitingTombstone(line: number, memoryId: MemoryId, scope: Scope): never {
+    const pending = this.awaitingTombstone.get(memoryId);
+    if (pending === undefined) throw new ImportError("malformed", line);
+    throw new ImportError(pending.scope === scope ? "malformed" : "conflict", line);
+  }
+
   /** Writes what `event` adds to the store; false when the store already holds it. */
-  private async write(line: number, event: Event, stored: StoredMemory | undefined) {
+  private write(line: number, event: Event, stored: StoredMemory | undefined): Promise<boolean> {
+    const state = this.replayState(event.memoryId, stored);
     switch (event.kind) {
       case "note":
       case "summarize":
       case "promote":
-        if ("redacted" in event) return this.redactedForm(line, event, stored);
-        {
-          // A memory noted earlier in this file in redacted form keeps its identity across scopes
-          // and cannot also be written live before its redact line arrives.
-          const pending = this.awaitingTombstone.get(event.memoryId);
-          if (pending !== undefined) {
-            throw new ImportError(pending.scope === event.scope ? "malformed" : "conflict", line);
-          }
+        return "redacted" in event
+          ? this.writeRedactedForm(line, event, state, stored)
+          : this.writeLive(line, event, state, stored);
+      case "retract":
+        return this.writeRetract(line, event, state, stored);
+      case "supersede":
+        return this.writeSupersede(line, event, state, stored);
+      case "redact":
+        return this.writeRedact(line, event, state, stored);
+    }
+  }
+
+  private async writeLive(
+    line: number,
+    event: NoteEvent | SummarizeEvent | PromoteEvent,
+    state: ReplayState,
+    stored: StoredMemory | undefined,
+  ): Promise<boolean> {
+    const effective = this.storedReplayState(state, stored);
+    switch (effective) {
+      case "awaiting_tombstone":
+        // A memory noted earlier in this file in redacted form keeps its identity across scopes
+        // and cannot also be written live before its redact line arrives.
+        return this.rejectAwaitingTombstone(line, event.memoryId, event.scope);
+      case "redacted":
+        throw new ImportError("redacted-in-target", line);
+      case "live":
+      case "retracted":
+      case "superseded": {
+        const existing = stored as Memory;
+        if (
+          !sameMemory(
+            existing,
+            event.revision.text,
+            event.kind === "summarize" ? event.sources : undefined,
+            event.kind === "promote" ? event.origin : undefined,
+          )
+        ) {
+          throw new ImportError("conflict", line);
         }
-        if (stored?.status === "redacted") throw new ImportError("redacted-in-target", line);
-        if (stored !== undefined) {
-          if (
-            !sameMemory(
-              stored,
-              event.revision.text,
-              event.kind === "summarize" ? event.sources : undefined,
-              event.kind === "promote" ? event.origin : undefined,
-            )
-          ) {
-            throw new ImportError("conflict", line);
-          }
-          return false;
-        }
+        return false;
+      }
+      case "absent":
         if (event.kind === "note") await this.note(event.memoryId, event.scope, event.revision);
         else if (event.kind === "summarize") {
           await this.summarize(line, event.memoryId, event.scope, event.revision, event.sources);
         } else await this.promote(line, event);
         return true;
-      case "retract":
-        if (stored?.status === "redacted") return false;
-        if (stored === undefined) return this.logOnly(line, event);
-        if (stored.status === "retracted") return false;
-        if (stored.status !== "live") throw new ImportError("conflict", line);
-        {
-          const summaries = await liveDerived(this.tx, stored.id);
-          this.withinCeiling(line, [stored, ...summaries]);
-          await this.tx.append({
-            format: EVENT_FORMAT,
-            kind: "retract",
-            memoryId: stored.id,
-            scope: stored.scope,
-            principalId: this.principal.id,
-          });
-          await this.tx.putMemory({ ...stored, status: "retracted" });
-          await retractAll(this.tx, summaries, this.principal);
-        }
-        return true;
-      case "supersede": {
-        if (stored?.status === "redacted") return false;
-        if (stored === undefined) return this.logOnly(line, event);
-        if (stored.status === "superseded") {
-          if (stored.supersededBy !== event.by) throw new ImportError("conflict", line);
-          return false;
-        }
-        if (stored.status !== "live") throw new ImportError("conflict", line);
-        // The direct supersede refuses a summary (SummarySupersedeError): format 1 has no such
-        // event, so the line is malformed whatever the importer's authority.
-        if (isSummary(stored)) throw new ImportError("malformed", line, "summary-supersede");
-        // The replacement next, also before any authority check: a summary there is malformed
-        // whatever the importer's ceiling or pin rights.
-        await this.checkReplacement(line, event.by, stored.scope);
-        // As the direct supersede: the ceiling over the target and the live summaries it
-        // retracts, then the target's pin (an import never pins the replacement).
-        const summaries = await liveDerived(this.tx, stored.id);
-        this.withinCeiling(line, [stored, ...summaries]);
-        if (stored.pinned && !(this.principal.pinnable ?? []).includes(stored.scope)) {
-          throw new ImportError("denied", line, "pin");
-        }
-        await this.tx.append({
-          format: EVENT_FORMAT,
-          kind: "supersede",
-          memoryId: stored.id,
-          scope: stored.scope,
-          principalId: this.principal.id,
-          by: event.by,
-        });
-        await this.tx.putMemory({ ...stored, status: "superseded", supersededBy: event.by });
-        await retractAll(this.tx, summaries, this.principal);
-        return true;
-      }
-      case "redact": {
-        // Before any skip: a redact the store already applied, by a cascade from an earlier line
-        // or an earlier import, still answers the redacted form that owed it.
-        this.awaitingRedact.delete(event.memoryId);
-        if (stored?.status === "redacted") return false;
-        if (stored !== undefined) {
-          // The direct path's plan: the memory and its derived closure, read in this transaction.
-          // The stored memory is in a scope the importer owns, so the plan's checks pass.
-          const plan = await redactionPlan(this.tx, this.principal, stored.id);
-          if (plan === undefined) return false;
-          this.withinCeiling(line, [plan.memory, ...plan.derived]);
-          // Erasing what the store holds is the importer's request, whatever cause the file
-          // names: a file cannot pass it off as a retention sweep with no principal.
-          await redactWithDerived(this.tx, plan, "request", this.principal.id);
-          return true;
-        }
-        // History of a memory known only from the file: its cause is replayed as written. No
-        // ceiling applies to that history: it changes nothing the store held (docs/FORMAT.md).
-        const principalId =
-          event.cause === "retention" || (event.cause === "source" && event.principalId === null)
-            ? null
-            : this.principal.id;
-        this.awaiting(line, event);
-        this.awaitingTombstone.delete(event.memoryId);
-        const { seq } = await this.tx.append({
-          format: EVENT_FORMAT,
-          kind: "redact",
-          memoryId: event.memoryId,
-          scope: event.scope,
-          cause: event.cause,
-          principalId,
-        });
-        // No text of this memory was ever in the store: there is nothing to scrub or deliver.
-        await this.tx.redact({ id: event.memoryId, scope: event.scope, seq, status: "redacted" });
-        return true;
-      }
     }
   }
 
@@ -719,36 +685,191 @@ class Replay {
    * that the file's redact event must then redact, already stands for it; otherwise the redacted
    * event is written, and the tombstone with the redact event that must follow.
    */
-  private async redactedForm(
+  private async writeRedactedForm(
     line: number,
     event: RedactedNoteEvent | RedactedSummarizeEvent | RedactedPromoteEvent,
+    state: ReplayState,
     stored: StoredMemory | undefined,
   ): Promise<boolean> {
-    if (stored !== undefined) {
-      if (stored.status !== "redacted") this.awaitingRedact.set(event.memoryId, line);
-      return false;
+    switch (state) {
+      case "awaiting_tombstone":
+        return this.rejectAwaitingTombstone(line, event.memoryId, event.scope);
+      case "redacted":
+        return false;
+      case "live":
+      case "retracted":
+      case "superseded":
+        this.awaitingRedact.set(event.memoryId, line);
+        return false;
+      case "awaiting_redact":
+        if (stored !== undefined && stored.status !== "redacted") {
+          this.awaitingRedact.set(event.memoryId, line);
+        }
+        return false;
+      case "absent": {
+        // History of a memory whose text is gone: a copy's origin is not checked, since the copy
+        // carries nothing of it any more.
+        const principalId = this.principal.id;
+        await this.tx.append(
+          event.kind === "note"
+            ? { ...omitSeq(event), principalId, pinned: false }
+            : event.kind === "summarize"
+              ? { ...omitSeq(event), principalId }
+              : { ...omitSeq(event), principalId },
+        );
+        this.awaitingTombstone.set(event.memoryId, {
+          line,
+          scope: event.scope,
+          summary: event.kind === "summarize",
+          copy: event.kind === "promote",
+          status: "live",
+        });
+        return true;
+      }
     }
-    const pending = this.awaitingTombstone.get(event.memoryId);
-    if (pending !== undefined) {
-      throw new ImportError(pending.scope === event.scope ? "malformed" : "conflict", line);
+  }
+
+  private async writeRetract(
+    line: number,
+    event: RetractEvent,
+    state: ReplayState,
+    stored: StoredMemory | undefined,
+  ): Promise<boolean> {
+    switch (this.storedReplayState(state, stored)) {
+      case "redacted":
+      case "retracted":
+        return false;
+      case "absent":
+      case "awaiting_tombstone":
+        return this.logOnly(line, event);
+      case "superseded":
+        throw new ImportError("conflict", line);
+      case "live":
+        return this.retractStored(line, stored as Memory);
     }
-    // History of a memory whose text is gone: a copy's origin is not checked, since the copy
-    // carries nothing of it any more.
-    const principalId = this.principal.id;
-    await this.tx.append(
-      event.kind === "note"
-        ? { ...omitSeq(event), principalId, pinned: false }
-        : event.kind === "summarize"
-          ? { ...omitSeq(event), principalId }
-          : { ...omitSeq(event), principalId },
-    );
-    this.awaitingTombstone.set(event.memoryId, {
-      line,
-      scope: event.scope,
-      summary: event.kind === "summarize",
-      copy: event.kind === "promote",
-      status: "live",
+  }
+
+  private async retractStored(line: number, stored: Memory): Promise<boolean> {
+    const summaries = await liveDerived(this.tx, stored.id);
+    this.withinCeiling(line, [stored, ...summaries]);
+    await this.tx.append({
+      format: EVENT_FORMAT,
+      kind: "retract",
+      memoryId: stored.id,
+      scope: stored.scope,
+      principalId: this.principal.id,
     });
+    await this.tx.putMemory({ ...stored, status: "retracted" });
+    await retractAll(this.tx, summaries, this.principal);
+    return true;
+  }
+
+  private async writeSupersede(
+    line: number,
+    event: SupersedeEvent,
+    state: ReplayState,
+    stored: StoredMemory | undefined,
+  ): Promise<boolean> {
+    switch (this.storedReplayState(state, stored)) {
+      case "redacted":
+        return false;
+      case "absent":
+      case "awaiting_tombstone":
+        return this.logOnly(line, event);
+      case "superseded":
+        if ((stored as Memory).supersededBy !== event.by) throw new ImportError("conflict", line);
+        return false;
+      case "retracted":
+        throw new ImportError("conflict", line);
+      case "live":
+        return this.supersedeStored(line, event, stored as Memory);
+    }
+  }
+
+  private async supersedeStored(
+    line: number,
+    event: SupersedeEvent,
+    stored: Memory,
+  ): Promise<boolean> {
+    // The direct supersede refuses a summary (SummarySupersedeError): format 1 has no such
+    // event, so the line is malformed whatever the importer's authority.
+    if (isSummary(stored)) throw new ImportError("malformed", line, "summary-supersede");
+    // The replacement next, also before any authority check: a summary there is malformed
+    // whatever the importer's ceiling or pin rights.
+    await this.checkReplacement(line, event.by, stored.scope);
+    // As the direct supersede: the ceiling over the target and the live summaries it
+    // retracts, then the target's pin (an import never pins the replacement).
+    const summaries = await liveDerived(this.tx, stored.id);
+    this.withinCeiling(line, [stored, ...summaries]);
+    if (stored.pinned && !(this.principal.pinnable ?? []).includes(stored.scope)) {
+      throw new ImportError("denied", line, "pin");
+    }
+    await this.tx.append({
+      format: EVENT_FORMAT,
+      kind: "supersede",
+      memoryId: stored.id,
+      scope: stored.scope,
+      principalId: this.principal.id,
+      by: event.by,
+    });
+    await this.tx.putMemory({ ...stored, status: "superseded", supersededBy: event.by });
+    await retractAll(this.tx, summaries, this.principal);
+    return true;
+  }
+
+  private async writeRedact(
+    line: number,
+    event: RedactEvent,
+    state: ReplayState,
+    stored: StoredMemory | undefined,
+  ): Promise<boolean> {
+    // Before any skip: a redact the store already applied, by a cascade from an earlier line
+    // or an earlier import, still answers the redacted form that owed it.
+    this.awaitingRedact.delete(event.memoryId);
+    switch (this.storedReplayState(state, stored)) {
+      case "redacted":
+        return false;
+      case "absent":
+      case "awaiting_tombstone":
+        return this.tombstoneAwaiting(line, event);
+      case "live":
+      case "retracted":
+      case "superseded":
+        return this.redactStored(line, stored as Memory);
+    }
+  }
+
+  private async redactStored(line: number, stored: Memory): Promise<boolean> {
+    // The direct path's plan: the memory and its derived closure, read in this transaction.
+    // The stored memory is in a scope the importer owns, so the plan's checks pass.
+    const plan = await redactionPlan(this.tx, this.principal, stored.id);
+    if (plan === undefined) return false;
+    this.withinCeiling(line, [plan.memory, ...plan.derived]);
+    // Erasing what the store holds is the importer's request, whatever cause the file
+    // names: a file cannot pass it off as a retention sweep with no principal.
+    await redactWithDerived(this.tx, plan, "request", this.principal.id);
+    return true;
+  }
+
+  private async tombstoneAwaiting(line: number, event: RedactEvent): Promise<boolean> {
+    // History of a memory known only from the file: its cause is replayed as written. No
+    // ceiling applies to that history: it changes nothing the store held (docs/FORMAT.md).
+    const principalId =
+      event.cause === "retention" || (event.cause === "source" && event.principalId === null)
+        ? null
+        : this.principal.id;
+    this.awaiting(line, event);
+    this.awaitingTombstone.delete(event.memoryId);
+    const { seq } = await this.tx.append({
+      format: EVENT_FORMAT,
+      kind: "redact",
+      memoryId: event.memoryId,
+      scope: event.scope,
+      cause: event.cause,
+      principalId,
+    });
+    // No text of this memory was ever in the store: there is nothing to scrub or deliver.
+    await this.tx.redact({ id: event.memoryId, scope: event.scope, seq, status: "redacted" });
     return true;
   }
 

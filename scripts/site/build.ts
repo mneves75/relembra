@@ -1,6 +1,6 @@
 /**
- * Builds the landing page's two scripts, each a classic script (so the page also works opened from
- * the file system):
+ * Builds the landing page's generated assets, each loaded directly by site/index.html (so the page
+ * also works opened from the file system):
  * - site/assets/relembra.js: the library and its in-memory store as one IIFE, with `node:crypto`
  *   and `node:util` replaced by the stand-ins beside this file;
  * - site/assets/site.min.js: site/assets/site.js, the page's own script, minified.

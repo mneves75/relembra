@@ -453,12 +453,12 @@ prd() {
     [ "$gate_waivers" != "$(json "$plan/plan.json" waiverIds)" ]; then
     refuse "the security gate record changed since hmo (now $gate_verdict${gate_waivers:+ $gate_waivers}); redo hmo"
   fi
-  # pages.yml runs on main as it is on the remote: it must still be this commit.
+  # The release plan applies only while origin/main is still the planned commit.
   git fetch -q origin || refuse "cannot fetch origin"
   local main
   main=$(git rev-parse origin/main) || refuse "origin/main is unknown"
   [ "$main" = "$head" ] ||
-    refuse "origin/main is now ${main:0:7}, not the plan's ${head:0:7}: pages.yml would publish it; redo hmo on the new main"
+    refuse "origin/main is now ${main:0:7}, not the plan's ${head:0:7}; redo hmo on the new main"
   no_tag_anywhere
 
   # The tag: annotated with the verdict, on the remote before the release so --verify-tag holds.
@@ -575,8 +575,9 @@ prd() {
   git fetch -q origin || refuse "cannot fetch origin"
   main=$(git rev-parse origin/main) || refuse "origin/main is unknown"
   [ "$main" = "$head" ] ||
-    refuse "origin/main moved to ${main:0:7} during publication: the release is live and npm is staged ($stage_id), but pages.yml was not dispatched; gate the new main and run it by hand (gh workflow run pages.yml --ref main)"
-  gh workflow run pages.yml --ref main || refuse "cannot dispatch pages.yml"
+    refuse "origin/main moved to ${main:0:7} during publication: the release is live and npm is staged ($stage_id), but pages.yml was not dispatched; gate the new main and run it by hand (gh workflow run pages.yml --ref main -f sha=<the gated commit>)"
+  # The workflow refuses to build unless main's tip is still this commit (its sha input).
+  gh workflow run pages.yml --ref main -f sha="$head" || refuse "cannot dispatch pages.yml"
   find_run pages.yml workflow_dispatch "$since"
   pages_run=$found_run
   gh run watch "$pages_run" --exit-status >/dev/null || refuse "pages.yml run $pages_run failed"

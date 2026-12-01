@@ -84,6 +84,7 @@ html {
   color: var(--ink);
   font-family: var(--sans);
   font-size: 100%;
+  font-size-adjust: from-font;
   line-height: 1.55;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
@@ -114,6 +115,10 @@ html[lang="en"] body [lang="pt-BR"] {
 :focus-visible {
   outline: 2px solid var(--signal);
   outline-offset: 2px;
+}
+
+main:focus {
+  outline: none;
 }
 
 [id] {
@@ -148,6 +153,7 @@ code,
 pre,
 .num {
   font-family: var(--mono);
+  font-size-adjust: from-font;
   font-stretch: 87.5%;
   font-variant-numeric: tabular-nums;
 }
@@ -980,8 +986,34 @@ select {
 .cmd__out {
   color: var(--signal);
 }
-.cmd__copy.is-done {
+.cmd__act {
+  display: flex;
+  position: relative;
+}
+.cmd__copy {
+  flex: 1;
+}
+.cmd__copy[data-copied],
+.cmd__copy[data-failed] {
   border-color: var(--ink);
+}
+.cmd__tip {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-end: calc(100% + 6px);
+  padding: 3px 8px;
+  border-radius: var(--radius);
+  background: var(--ink);
+  color: var(--ground);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+}
+.cmd__tip[data-shown] {
+  opacity: 1;
 }
 .version {
   margin-block-start: 28px;
@@ -1341,6 +1373,41 @@ select {
   .bar .btn {
     padding-inline: 6px;
     font-size: 0.875rem;
+  }
+}
+
+/* ---------- Below-the-fold rendering deferral ---------- */
+
+#medido {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 131.3rem;
+}
+#caixa {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 103.5rem;
+}
+#perguntas {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 28.5rem;
+}
+.foot {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 13rem;
+}
+@media (min-width: 640px) {
+  #medido {
+    contain-intrinsic-size: auto none auto 95rem;
+  }
+}
+@media (min-width: 1024px) {
+  #caixa {
+    contain-intrinsic-size: auto none auto 59.9rem;
+  }
+  #perguntas {
+    contain-intrinsic-size: auto none auto 25.1rem;
+  }
+  .foot {
+    contain-intrinsic-size: auto none auto 5.2rem;
   }
 }
 

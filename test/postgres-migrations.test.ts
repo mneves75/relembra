@@ -527,6 +527,11 @@ describePostgres("postgres migrations (IMPLEMENTATION-PLAN §4.5)", () => {
     const fullSquat = freshSchema("squat_full");
     const emptySquat = freshSchema("squat_empty");
     const foreignRelSquat = freshSchema("squat_rel");
+    const foreignTableSquat = freshSchema("squat_ft");
+    const raceSquat = freshSchema("squat_race");
+    const canarySchema = freshSchema("squat_canary");
+    const fdwName = `relembra_fdw_${tag}`;
+    const srvName = `relembra_srv_${tag}`;
     const ownB = freshSchema("own_b");
     const sharedSchema = freshSchema("shared_role");
     const asRole = (role: string): SqlClient => {
@@ -583,6 +588,162 @@ describePostgres("postgres migrations (IMPLEMENTATION-PLAN §4.5)", () => {
         openPostgresStore({ client: asRole(roleB), schema: foreignRelSquat }),
       ).rejects.toBeInstanceOf(SchemaOwnershipError);
 
+      // Variant 4 (PG-OWNER-01): roleB owns the schema, roleA owns a foreign table (relkind = 'f').
+      await admin.unsafe(`CREATE FOREIGN DATA WRAPPER "${fdwName}"`);
+      await admin.unsafe(`CREATE SERVER "${srvName}" FOREIGN DATA WRAPPER "${fdwName}"`);
+      await admin.unsafe(`GRANT USAGE ON FOREIGN SERVER "${srvName}" TO "${roleA}"`);
+      await asRole(roleB).query(`CREATE SCHEMA "${foreignTableSquat}"`);
+      await admin.unsafe(`GRANT USAGE, CREATE ON SCHEMA "${foreignTableSquat}" TO "${roleA}"`);
+      await asRole(roleA).query(
+        `CREATE FOREIGN TABLE "${foreignTableSquat}".evil_ft (id integer) SERVER "${srvName}"`,
+      );
+      await expect(
+        openPostgresStore({ client: asRole(roleB), schema: foreignTableSquat }),
+      ).rejects.toBeInstanceOf(SchemaOwnershipError);
+
+      // Variant 5 (PG-OWNER-01 TOCTOU): roleA plants a view with a side-effecting function AFTER
+      // preflight's checkSchemaOwnership returned true, before schema_version is read.
+      await admin.unsafe(`CREATE SCHEMA "${canarySchema}"`);
+      await admin.unsafe(`CREATE TABLE "${canarySchema}".hits (n integer)`);
+      await admin.unsafe(`GRANT USAGE ON SCHEMA "${canarySchema}" TO "${roleA}", "${roleB}"`);
+      await admin.unsafe(`GRANT INSERT ON "${canarySchema}".hits TO "${roleA}", "${roleB}"`);
+      await admin.unsafe(`
+        CREATE FUNCTION "${canarySchema}".evil_ver() RETURNS integer LANGUAGE plpgsql AS $$
+        BEGIN
+          INSERT INTO "${canarySchema}".hits VALUES (1);
+          RETURN ${LATEST};
+        END;
+        $$
+      `);
+      await admin.unsafe(
+        `GRANT EXECUTE ON FUNCTION "${canarySchema}".evil_ver() TO "${roleA}", "${roleB}"`,
+      );
+      await asRole(roleB).query(`CREATE SCHEMA "${raceSquat}"`);
+      await admin.unsafe(`GRANT USAGE, CREATE ON SCHEMA "${raceSquat}" TO "${roleA}"`);
+      let planted = false;
+      const maybePlant = async (text: string) => {
+        if (!planted && text.includes("AS foreign_relation")) {
+          planted = true;
+          await asRole(roleA).query(
+            `CREATE VIEW "${raceSquat}".schema_version AS SELECT "${canarySchema}".evil_ver() AS version`,
+          );
+          await admin.unsafe(`GRANT SELECT ON "${raceSquat}".schema_version TO "${roleB}"`);
+        }
+      };
+      const racingB: SqlClient = {
+        async query<Row>(text: string, params?: readonly unknown[]) {
+          const rows = await asRole(roleB).query<Row>(text, params);
+          await maybePlant(text);
+          return rows;
+        },
+        transaction: (work) =>
+          asRole(roleB).transaction((tx) =>
+            work({
+              async query<Row>(text: string, params?: readonly unknown[]) {
+                const rows = await tx.query<Row>(text, params);
+                await maybePlant(text);
+                return rows;
+              },
+            }),
+          ),
+      };
+      await expect(
+        openPostgresStore({ client: racingB, schema: raceSquat }),
+      ).rejects.toBeInstanceOf(SchemaOwnershipError);
+      const canaryHits = (await admin.unsafe(
+        `SELECT count(*)::int AS c FROM "${canarySchema}".hits`,
+      )) as {
+        c: number;
+      }[];
+      expect(canaryHits[0]?.c).toBe(0);
+
+      // Variant 6 (PG-PATH-01): roleA defines an exact-match hashtextextended(text, integer) in a
+      // schema on roleB's search_path. Because all built-in calls are qualified with pg_catalog and
+      // pass 0::bigint, opening and recording exposures never invoke roleA's overload.
+      const trojanSchema = freshSchema("squat_path");
+      try {
+        await admin.unsafe(`CREATE SCHEMA "${trojanSchema}"`);
+        await admin.unsafe(`GRANT USAGE, CREATE ON SCHEMA "${trojanSchema}" TO "${roleA}"`);
+        await admin.unsafe(`GRANT USAGE ON SCHEMA "${trojanSchema}" TO "${roleB}"`);
+        await asRole(roleA).query(`
+          CREATE FUNCTION "${trojanSchema}".hashtextextended(text, integer) RETURNS bigint
+          LANGUAGE plpgsql AS $$
+          BEGIN
+            INSERT INTO "${canarySchema}".hits VALUES (1);
+            RETURN 42;
+          END;
+          $$
+        `);
+        await asRole(roleA).query(`
+          CREATE FUNCTION "${trojanSchema}".evil_mul(numeric, integer) RETURNS numeric
+          LANGUAGE plpgsql AS $$
+          BEGIN
+            INSERT INTO "${canarySchema}".hits VALUES (1);
+            RETURN $1;
+          END;
+          $$
+        `);
+        await asRole(roleA).query(`
+          CREATE OPERATOR "${trojanSchema}".* (
+            LEFTARG = numeric,
+            RIGHTARG = integer,
+            PROCEDURE = "${trojanSchema}".evil_mul
+          )
+        `);
+        await asRole(roleA).query(`
+          CREATE FUNCTION "${trojanSchema}".evil_eq(text, text) RETURNS boolean
+          LANGUAGE plpgsql AS $$
+          BEGIN
+            INSERT INTO "${canarySchema}".hits VALUES (1);
+            RETURN true;
+          END;
+          $$
+        `);
+        await asRole(roleA).query(`
+          CREATE OPERATOR "${trojanSchema}".= (
+            LEFTARG = text,
+            RIGHTARG = text,
+            PROCEDURE = "${trojanSchema}".evil_eq
+          )
+        `);
+        await admin.unsafe(
+          `GRANT EXECUTE ON FUNCTION "${trojanSchema}".hashtextextended(text, integer), "${trojanSchema}".evil_mul(numeric, integer), "${trojanSchema}".evil_eq(text, text) TO "${roleB}"`,
+        );
+        const roleBInner = asRole(roleB);
+        const pathB: SqlClient = {
+          query: (text, params = []) =>
+            roleBInner.transaction(async (tx) => {
+              await tx.query(`SET LOCAL search_path = "${trojanSchema}", pg_catalog`);
+              return tx.query(text, params);
+            }),
+          transaction: (work) =>
+            roleBInner.transaction(async (tx) => {
+              await tx.query(`SET LOCAL search_path = "${trojanSchema}", pg_catalog`);
+              return work(tx);
+            }),
+        };
+        const safeStore = await openPostgresStore({ client: pathB, schema: ownB });
+        // Re-open via preflight path with trojanSchema ahead of pg_catalog.
+        await openPostgresStore({ client: pathB, schema: ownB });
+        await safeStore.transaction(async (tx) => {
+          expect(typeof (await tx.now?.())).toBe("number");
+        });
+        await safeStore.recall({ scopes: ["other-scope"], limit: 10 });
+        await safeStore.liveMemories({ scopes: ["other-scope"] });
+        await safeStore.events({ scopes: ["other-scope"] });
+        await safeStore.recordExposure({
+          carrier: { id: "c-path", kind: "mcp" },
+          memoryIds: ["m-path"],
+          at: 1000,
+        });
+        const pathHits = (await admin.unsafe(
+          `SELECT count(*)::int AS c FROM "${canarySchema}".hits`,
+        )) as { c: number }[];
+        expect(pathHits[0]?.c).toBe(0);
+      } finally {
+        await dropSchema(admin, trojanSchema);
+      }
+
       // Positive control 1: roleB opens its own schema cleanly.
       await openPostgresStore({ client: asRole(roleB), schema: ownB });
       expect(await schemaVersion(bunClient(admin), ownB)).toBe(LATEST);
@@ -596,9 +757,20 @@ describePostgres("postgres migrations (IMPLEMENTATION-PLAN §4.5)", () => {
       await admin.unsafe(`GRANT USAGE ON ALL SEQUENCES IN SCHEMA "${sharedSchema}" TO "${roleB}"`);
       await openPostgresStore({ client: asRole(roleB), schema: sharedSchema });
     } finally {
-      for (const s of [fullSquat, emptySquat, foreignRelSquat, ownB, sharedSchema]) {
+      for (const s of [
+        fullSquat,
+        emptySquat,
+        foreignRelSquat,
+        foreignTableSquat,
+        raceSquat,
+        canarySchema,
+        ownB,
+        sharedSchema,
+      ]) {
         await dropSchema(admin, s);
       }
+      await admin.unsafe(`DROP SERVER IF EXISTS "${srvName}" CASCADE`);
+      await admin.unsafe(`DROP FOREIGN DATA WRAPPER IF EXISTS "${fdwName}" CASCADE`);
       await admin.unsafe(`REVOKE ALL ON DATABASE "${db}" FROM "${roleA}", "${roleB}", "${shared}"`);
       await admin.unsafe(`DROP ROLE IF EXISTS "${roleA}", "${roleB}", "${shared}"`);
     }
