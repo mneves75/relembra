@@ -55,8 +55,24 @@ mutation and printed a replayable seed. Every mutation was run again on the fina
 | Budget measured before the egress filter (IMPLEMENTATION-PLAN §10) | wake, brief and find text is within budget after the filter, or `BudgetError` | render › wake, brief and find stay within budget after the egress filter, or refuse | no post-filter size check | yes |
 | An empty rendering recorded exposures (IMPLEMENTATION-PLAN ticket 16) | Filtered text that is empty or white space carries no memory id | render › (same test) | `memoryIds` ignores the filtered text | yes |
 | The in-memory store's `erasures()` was not in seq order (e813db7, beta.8) | `erasures()` and `pendingErasures()` are in seq order whatever the write order; a page after a seq holds the next pending rows | erasure › erasures() and pendingErasures() give seq order whatever the write order | `erasures()` unsorted; `pendingErasures()` unsorted | yes; yes |
+| Indexed BM25 could diverge from full-scan `rank()` (IMPLEMENTATION-PLAN ticket 19) | `scoreIndex(parseQuery(q), indexFromDocs)` matches `rank(q, memories)` in exact ID order and IEEE-754 scores | ranking › scoreIndex(parseQuery(q), indexFromDocs) matches rank(q, memories) in order and IEEE-754 scores | drop `STEM_WEIGHT` in `scoreIndex` | yes |
+| Query term cap, stop-word fallback, and supplementary codepoint count (ranking spec §2–§5) | `parseQuery` keeps `<= 32` distinct terms in order, sets `keepStopWords` iff all tokens are stop words, and counts code points | ranking › parseQuery enforces MAX_QUERY_TERMS = 32 distinct terms in order and stop-word fallback | raise slice cap to 64; force `keepStopWords = false`; use UTF-16 `.length` in `characters` | yes; yes; yes |
+| Candidate order could affect tie-breaking in `rank()` (ranking spec §5) | `rank()` is permutation-invariant with total order `(score desc, seq desc, id asc)` | ranking › rank is invariant to candidate permutation and breaks ties by score desc, seq desc, id asc | invert `seq` tie-break | yes |
+| Untrusted memories or lower-trust summaries could outrank trusted ones in `wakeOrder` (IMPLEMENTATION-PLAN) | `wakeOrder` is permutation-invariant, keeps untrusted out of pinned and behind trusted, and enforces `coveredIds` trust-ceiling | wake-order › wakeOrder is permutation-invariant, keeps untrusted out of pinned and after trusted, and respects coveredIds trust-ceiling | allow untrusted in `pinned`; drop `trustedFirst`; drop `coveredIds` trust check | yes; yes; yes |
+| `briefSummaries` selection, revision matching, and trust ordering (IMPLEMENTATION-PLAN) | `briefSummaries` excludes ranked ids, matches `(memoryId, revision)`, and orders trusted before untrusted | wake-order › briefSummaries excludes ranked ids, requires matching (memoryId, revision), and orders trusted before untrusted | include ranked ids; drop revision from key; drop `trustedFirst` | yes; yes; yes |
+| WAL header with page size 1 or unknown magic read as valid/empty (e813db7, beta.8) | `walImage` returns `undefined` on unknown magic or invalid page size (`1`, non-power-of-2, `<512`, `>65536`), and `main` on `<32` bytes or bad header checksum | wal-image › refuses malformed magic or invalid page size even under a valid header checksum, and returns main on short or stale header | allow `pageSize === 1` | yes |
+| WAL 64 KiB page size (`65536`) rejected (e813db7, beta.8) | `walImage` accepts `65536` in WAL header and replays committed frames | wal-image › accepts 64 KiB pageSize in WAL header | reject `pageSize >= 65_536` | yes |
+| WAL replay with salt mismatch, bad checksum, torn frame, or uncommitted tail (2b56945, beta.1) | `walImage` stops at first salt mismatch, checksum failure, or torn frame and applies only frames up to the last commit | wal-image › applies only committed frames before the first salt mismatch, bad checksum, or torn frame | skip salt check; skip frame checksum; apply uncommitted `pages` | yes; yes; yes |
+| MCP stdio framing across chunk boundaries, CR strip, and buffer reuse (2b56945, beta.1) | `LineSplitter` emits identical `Frame`s regardless of chunk splits (including 1-byte chunks) and buffer mutation | mcp-lines › produces the exact same Frame sequence across arbitrary chunk splits and 1-byte chunks | drop trailing `CR` strip; push uncopied `piece` | yes; yes |
+| `LineSplitter.end()` partial byte accounting and reset on oversized lines (2b56945, beta.1) | `end()` returns `0` when discarding oversized lines, exact partial bytes otherwise, and resets state for reuse | mcp-lines › end() returns partialBytes === 0 when discarding oversized lines, exact buffered size otherwise, and resets cleanly for reuse | drop `#size = 0` in `end()`; drop `#discarding = false` in `end()` | yes; yes |
+| Equivalent SCP/HTTPS/SSH git remotes differed by host case or `.git` (2b56945, beta.1) | `resolveScope` maps equivalent SCP/HTTPS/SSH origins to one scope regardless of host case, `user@`, default port, or `.git` | scope-and-boundaries › resolveScope normalizes equivalent SCP, HTTPS, and SSH origin URLs identically regardless of host case, user@, default port, or .git | drop `.toLowerCase()` on host; drop `.git` strip | yes; yes |
+| Invalid `RELEMBRA_GLOBAL_SCOPE` ignored when `RELEMBRA_SCOPE` set, or duplicate scope kept (e0b50a3, beta.12) | `resolveScope` validates `RELEMBRA_GLOBAL_SCOPE` even when `RELEMBRA_SCOPE` is set; `resolveScopes` deduplicates equal scopes | scope-and-boundaries › resolveScope and resolveScopes validate RELEMBRA_SCOPE / RELEMBRA_GLOBAL_SCOPE and deduplicate equal scopes | return `RELEMBRA_SCOPE` before `resolveGlobalScope`; skip `global === session` dedup | yes; yes |
+| `checkFence` and `checkCarrier` accepted out-of-bounds epochs or unvalidated carrier fields (bf090d9, 2b56945) | `checkFence` enforces key bounds (`<=256B`) and safe non-negative integer epochs; `checkCarrier` enforces id (`<=512B`) and kind (`<=64B`) | scope-and-boundaries › checkFence accepts valid keys (<=256 UTF-8 bytes) and safe non-negative integer epochs, and refuses every invalid boundary; checkCarrier enforces id (<=512B), kind (<=64B), well-formedness, and object shape | allow negative epoch in `checkFence`; skip `checkName("carrier kind")` | yes; yes |
+| Windows SDDL parser could skip unknown ACEs or misread `NO_ACCESS_CONTROL` (ab8f6b1, beta.3) | `parseDacl` returns `null` for `NO_ACCESS_CONTROL`, parses valid/conditional ACEs, and throws on any unknown or malformed entry | scope-and-boundaries › parseDacl parses valid SDDL (including conditional ACEs and unsigned masks) and rejects malformed SDDL | skip unknown ACE type; return `[]` on `NO_ACCESS_CONTROL` | yes; yes |
+| Windows ancestor ACL rules and lock-name case folding (7c2b3a2, ab8f6b1, beta.3–beta.4) | `chainRefusal` refuses foreign owners, null DACLs, and foreign allow ACEs beyond read-execute; `storeLockName` folds folder ASCII case | scope-and-boundaries › chainRefusal refuses any foreign allow ACE beyond read-execute, null DACL, or foreign owner | drop leaf `READ_EXECUTE` check; drop `.toLowerCase()` in `storeLockName` | yes; yes |
+| Postgres schema name validation accepted `pg_*` or overlong identifiers (c3a7b8b, e0b50a3) | `openPostgresStore` refuses `pg_*`, uppercase, >63 chars, and invalid `lockTimeoutMs`/`maxAttempts` before touching `client` | scope-and-boundaries › openPostgresStore validates schema names (no pg_*, no uppercase, <=63 chars) and numeric options before touching client | drop `schema.startsWith("pg_")`; widen `SCHEMA_NAME` to 100 chars | yes; yes |
 
-28 bugs, 27 properties (one test holds two invariants), 37 mutations: all 37 fail without their fix.
+45 bugs/invariants, 44 properties (27 original + 17 added across 5 new files), 69 mutations (37 original + 32 new): all 69 fail without their fix.
 The `pendingErasures()` mutation removes a sort that predates beta.8; it is the same invariant, kept
 as a control.
 
@@ -65,13 +81,16 @@ as a control.
 These fixes have no property here. Example tests already cover most of them, or they need something a
 seeded in-process property cannot supply:
 
-- Windows store protection: non-ASCII paths (beta.8), `normalizeRemote` and path folding, ACLs. These
-  need a Windows host and are covered by the Windows CI jobs.
-- SQLite and Postgres: ownership, WAL header and page size, concurrency, reserved schema names
-  (beta.8, c3a7b8b, e0b50a3). These need real backends and processes. `test/sqlite-*`,
-  `test/postgres-*` and the conformance suite cover them.
-- MCP batching and negotiation (13a8229, 6048d46, e0b50a3). This is protocol framing over stdio.
-  `test/mcp*.test.ts` covers it.
+- Windows store protection on a live host: non-ASCII PowerShell invocation (beta.8), Windows path
+  case-folding in `hostGit`/`realpathSync.native`, and live NTFS/mutex ACL enforcement. These need a
+  Windows host and are covered by the Windows CI jobs (`test/sqlite-windows-acl.test.ts`,
+  `test/windows-security.test.ts`).
+- SQLite and Postgres live runtime behavior: POSIX `st_uid`/sidecar ownership, concurrent migration
+  locks, role membership ownership (`pg_catalog`), and statement-level retries (beta.8, c3a7b8b,
+  e0b50a3). These need real backends and processes. `test/sqlite-*`, `test/postgres-*` and the
+  conformance suite cover them.
+- MCP batching and protocol-version negotiation (13a8229, 6048d46, e0b50a3). `test/mcp*.test.ts` and
+  `test/cli/mcp.test.ts` cover it.
 - CLI zoom and redact output escaping. `zoomText` is private, so it is reachable only through the
   binary.
 - The private `inside()` fence in the host git lookup. It is reachable only through the CLI and a git
@@ -82,7 +101,8 @@ seeded in-process property cannot supply:
 - Guard linear time. Input is capped at 280 bytes, so a timing property would measure noise.
 - Release, deploy, CI and eval tooling (sealed sets, manifests, benchmark queries). These are scripts,
   not library invariants.
-- Bugs before beta.1. Their commits were squashed, so only the plan's findings could be traced. Two
-  are here; the rest are covered by the plan's tickets and their example tests.
+- Bugs before beta.1. Their commits were squashed, so only the plan's findings could be traced. Several
+  library invariants (ranking, wake ordering, WAL image, MCP framing) are now covered here; the rest
+  are covered by the plan's tickets and their example tests.
 - Overlap. Many of these bugs also have an example test from their fix. The properties generalize
   them over random inputs; they replace none.
