@@ -5,13 +5,7 @@
  */
 import { ImportError, ScopeDeniedError } from "./errors.js";
 import { findGuardViolation, MAX_MEMORY_BYTES } from "./guard.js";
-import {
-  EVENT_FORMAT,
-  type Principal,
-  type Provenance,
-  type Revision,
-  type Scope,
-} from "./model.js";
+import { EVENT_FORMAT, type Principal, type Revision, type Scope } from "./model.js";
 import { sha256 } from "./ops.js";
 import { type Clock, type Store, systemClock } from "./ports.js";
 import {
@@ -58,6 +52,8 @@ export interface OptmemImportInput {
 const STORE_NAME = /^[A-Za-z0-9._-]{1,64}$/;
 const NEWLINE = 0x0a;
 const SPACE = 0x20;
+const LATIN1 = new TextDecoder("latin1");
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
  * Imports the records of an OptMem log into `input.scope`, in one transaction:
@@ -104,25 +100,21 @@ export async function importOptmem(
   // Read before the transaction: no host callback runs while the store is locked.
   const at = checkEpochMs((input.clock ?? systemClock).now());
   const { agent, harness, model, host } = input.provenance;
-  const trust = lowerTrust(trustCeiling(principal), "agent");
+  const baseProv = {
+    agent,
+    harness,
+    model,
+    host,
+    trust: lowerTrust(trustCeiling(principal), "agent"),
+  };
   // Screened before anything is read or written, with a stand-in op id and both plain and
   // dated first-record sources: a store name the guard refuses in either shape is refused before
   // any memory or checkpoint is written.
   for (const sampleSource of [`optmem:${name}:1`, `optmem:${name}:1:2000-01-01`]) {
-    checkProvenance({
-      agent,
-      harness,
-      model,
-      host,
-      source: sampleSource,
-      trust,
-      opId: "optmem",
-    });
+    checkProvenance({ ...baseProv, source: sampleSource, opId: "optmem" });
   }
   const fence = principal.fence === undefined ? undefined : checkFence(principal.fence);
   const { width, count } = readLog(log);
-  if (count > MAX_IMPORT_EVENTS)
-    throw new ImportError("too-large", MAX_IMPORT_EVENTS + 1, "records");
   const prefixes = readPrefixes(log, width, count);
   const source = `optmem:${sha256(scope).slice(0, 16)}:${name}`;
 
@@ -137,15 +129,8 @@ export async function importOptmem(
       if (checkpoint.bytes > count * width) throw new ImportError("truncated", 0);
       if (checkpoint.width !== width) throw new ImportError("modified", 0);
     }
-    let imported = 0;
-    let skipped = 0;
-    const refused: ImportRefusal[] = [];
-    for (let index = 0; index < count; index++) {
-      const line = index + 1;
+    const importLine = async (line: number, text: string | undefined, date?: string) => {
       const memoryId = optmemId(scope, name, line);
-      const prefix = prefixes?.[index];
-      const start = index * width + (prefix?.length ?? 0);
-      const text = recordText(log.subarray(start, (index + 1) * width - 1));
       // The memory first, so a guard refusal cannot hide a change to a record imported before.
       const stored = await tx.memory(memoryId);
       if (stored !== undefined) {
@@ -153,27 +138,21 @@ export async function importOptmem(
         if (stored.scope !== scope) throw new ImportError("conflict", line);
         // The same record imported before; a different text means the log changed under it. A
         // redacted record cannot be compared: that would need a fingerprint of the erased text.
-        const same = stored.status === "redacted" || stored.revision.text === text;
-        if (!same) throw new ImportError("modified", line);
-        skipped++;
-        continue;
+        if (stored.status !== "redacted" && stored.revision.text !== text) {
+          throw new ImportError("modified", line);
+        }
+        return "skipped" as const;
       }
       const rule = text === undefined ? "ill-formed" : findGuardViolation(text, MAX_MEMORY_BYTES);
-      if (rule !== undefined || text === undefined) {
-        refused.push(Object.freeze({ line, rule: rule ?? "ill-formed" }));
-        continue;
-      }
-      const provenance: Provenance = checkProvenance({
-        agent,
-        harness,
-        model,
-        host,
-        source:
-          prefix === undefined ? `optmem:${name}:${line}` : `optmem:${name}:${line}:${prefix.date}`,
-        trust,
-        opId: memoryId,
+      if (rule !== undefined || text === undefined) return rule ?? "ill-formed";
+      const recordSource =
+        date === undefined ? `optmem:${name}:${line}` : `optmem:${name}:${line}:${date}`;
+      const revision: Revision = Object.freeze({
+        number: 1,
+        text,
+        at,
+        provenance: checkProvenance({ ...baseProv, source: recordSource, opId: memoryId }),
       });
-      const revision: Revision = Object.freeze({ number: 1, text, at, provenance });
       const { seq } = await tx.append({
         format: EVENT_FORMAT,
         kind: "note",
@@ -192,11 +171,47 @@ export async function importOptmem(
         revision,
         status: "live",
       });
-      imported++;
+      return "imported" as const;
+    };
+    let imported = 0;
+    let skipped = 0;
+    const refused: ImportRefusal[] = [];
+    for (let index = 0; index < count; index++) {
+      const line = index + 1;
+      const prefix = prefixes?.[index];
+      const text = recordText(
+        log.subarray(index * width + (prefix?.length ?? 0), (index + 1) * width - 1),
+      );
+      const outcome = await importLine(line, text, prefix?.date);
+      if (outcome === "imported") imported++;
+      else if (outcome === "skipped") skipped++;
+      else refused.push(Object.freeze({ line, rule: outcome }));
     }
     await tx.putCheckpoint({ source, bytes: count * width, width });
     return Object.freeze({ imported, skipped, refused: Object.freeze(refused) });
   });
+}
+
+const isGoodRecord = (record: Uint8Array, width: number) =>
+  record.length === width && record.indexOf(NEWLINE) === width - 1 && !record.includes(0);
+
+function trimCrashTail(log: Uint8Array, width: number): number {
+  // Skip trailing all-zero blocks in one pass so a zero-padded log never allocates millions of subarrays.
+  let lastNonZero = log.length - 1;
+  while (lastNonZero >= 0 && log[lastNonZero] === 0) lastNonZero--;
+  const activeRecords = lastNonZero < 0 ? 0 : Math.floor(lastNonZero / width) + 1;
+  let count = activeRecords;
+  while (count > 0) {
+    const record = log.subarray((count - 1) * width, count * width);
+    if (isGoodRecord(record, width)) return count;
+    // Never written: a crash left zeros in it, or cut the final non-zero record before its newline.
+    // Any non-zero bad chunk before the final non-zero chunk, or with an embedded newline, is misaligned.
+    if (record.includes(NEWLINE) || (!record.includes(0) && count !== activeRecords)) {
+      throw new ImportError("not-optmem", count);
+    }
+    count--;
+  }
+  return 0;
 }
 
 /**
@@ -212,30 +227,14 @@ function readLog(log: Uint8Array): { width: number; count: number } {
     throw new ImportError("not-optmem", 1);
   }
   const width = firstNewline + 1;
-  const records = Math.ceil(log.length / width);
-  const at = (index: number) => log.subarray(index * width, (index + 1) * width);
-  const good = (record: Uint8Array) =>
-    record.length === width && record.indexOf(NEWLINE) === width - 1 && !record.includes(0);
-  // Skip trailing all-zero blocks in one pass so a zero-padded log never allocates millions of subarrays.
-  let lastNonZero = log.length - 1;
-  while (lastNonZero >= 0 && log[lastNonZero] === 0) lastNonZero--;
-  const activeRecords =
-    lastNonZero < 0 ? 0 : Math.min(records, Math.floor(lastNonZero / width) + 1);
-  let count = activeRecords;
-  while (count > 0 && !good(at(count - 1))) {
-    const record = at(count - 1);
-    // Never written: a crash left zeros in it, or cut the final non-zero record before its newline.
-    // Any non-zero bad chunk before the final non-zero chunk, or with an embedded newline, is misaligned.
-    if (record.includes(NEWLINE) || (!record.includes(0) && count !== activeRecords)) {
-      throw new ImportError("not-optmem", count);
-    }
-    count--;
-  }
+  const count = trimCrashTail(log, width);
   if (count > MAX_IMPORT_EVENTS) {
     throw new ImportError("too-large", MAX_IMPORT_EVENTS + 1, "records");
   }
   for (let index = 0; index < count; index++) {
-    if (!good(at(index))) throw new ImportError("not-optmem", index + 1);
+    if (!isGoodRecord(log.subarray(index * width, (index + 1) * width), width)) {
+      throw new ImportError("not-optmem", index + 1);
+    }
   }
   return { width, count };
 }
@@ -265,25 +264,24 @@ function readPrefixes(
   width: number,
   count: number,
 ): readonly RecordPrefix[] | undefined {
-  const prefixes: (RecordPrefix | undefined)[] = [];
+  if (count === 0) return undefined;
+  const prefixes: RecordPrefix[] = [];
+  let expectPrefix: boolean | undefined;
   for (let index = 0; index < count; index++) {
-    const start = index * width;
-    const record = log.subarray(start, start + width - 1);
-    const match = PREFIX.exec(new TextDecoder("latin1").decode(record));
-    if (match === null) {
-      prefixes.push(undefined);
-    } else {
+    const record = log.subarray(index * width, (index + 1) * width - 1);
+    const match = PREFIX.exec(LATIN1.decode(record));
+    const hasPrefix = match !== null;
+    expectPrefix ??= hasPrefix;
+    if (hasPrefix !== expectPrefix) throw new ImportError("not-optmem", index + 1);
+    if (match !== null) {
       const [whole, counter = "", year = "", month = "", day = ""] = match;
       if (counter !== String(index) || !isCalendarDate(+year, +month, +day)) {
         throw new ImportError("not-optmem", index + 1);
       }
       prefixes.push({ length: whole.length, date: `${year}-${month}-${day}` });
     }
-    if ((prefixes[index] === undefined) !== (prefixes[0] === undefined)) {
-      throw new ImportError("not-optmem", index + 1);
-    }
   }
-  return prefixes[0] === undefined ? undefined : (prefixes as RecordPrefix[]);
+  return expectPrefix ? prefixes : undefined;
 }
 
 function isCalendarDate(year: number, month: number, day: number): boolean {
@@ -299,9 +297,7 @@ function recordText(bytes: Uint8Array): string | undefined {
   let end = bytes.length;
   while (end > 0 && bytes[end - 1] === SPACE) end--;
   try {
-    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-      bytes.subarray(0, end),
-    );
+    return UTF8.decode(bytes.subarray(0, end));
   } catch {
     return undefined;
   }
