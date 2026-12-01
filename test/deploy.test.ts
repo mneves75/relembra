@@ -430,7 +430,7 @@ describe.skipIf(NO_RELEASE_TOOLING)("scripts/deploy.sh prd", () => {
       "run list --workflow release.yml --event release --json databaseId,headSha,event,createdAt,status,conclusion --limit 10",
       "run watch 900 --exit-status",
       "run view 900 --log",
-      "workflow run pages.yml --ref main",
+      `workflow run pages.yml --ref main -f sha=${f.commit}`,
       "run list --workflow pages.yml --event workflow_dispatch --json databaseId,headSha,event,createdAt,status,conclusion --limit 10",
       "run watch 901 --exit-status",
       `release download ${TAG} --dir ${join(dir, "published")}`,

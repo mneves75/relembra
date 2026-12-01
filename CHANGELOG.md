@@ -13,17 +13,24 @@ and the project uses [Semantic Versioning](https://semver.org/).
   byte-for-byte output parity. On a 20,000-memory SQLite store (CPU p50), Bun `find` dropped
   46.7% (5.25 → 2.80 ms), `wake` dropped 81.8% (32.52 → 5.91 ms), and `brief` dropped 94.8%
   (126.50 → 6.53 ms); Node 26 dropped 28.8% (`find`), 90.0% (`wake`), and 93.1% (`brief`).
-- Landing page (`site/`): minified stylesheet (`site/assets/site.min.css`), normalized fallback
-  font metrics (`font-size-adjust: from-font`), deferred below-the-fold rendering
-  (`content-visibility: auto` with `contain-intrinsic-size`), lazy-loaded video, declarative
-  Invoker Commands (`command="--copy"`) with WCAG 2.5.3 Label-in-Name external `.cmd__tip` status
-  regions, and cross-version Bun CSS serializer normalization (`format("woff2")`).
+- Landing page (`site/`): deterministic minified stylesheet (`site/assets/site.min.css`),
+  normalized fallback font metrics (`font-size-adjust: from-font`), deferred below-the-fold
+  rendering (`content-visibility: auto` with `contain-intrinsic-size`), lazy-loaded video, and
+  declarative Invoker Commands (`command="--copy"`) with WCAG 2.5.3 Label-in-Name external
+  `.cmd__tip` status regions.
 - CI pipeline: decoupled Unix and Windows CLI builds (`cli-unix`, `cli-windows`) and Linux/Windows
   Bun test lanes (`bun-linux-arm`, `bun-windows`) while preserving all 21 required status checks on
   `main`, plus single-spawn Windows `create-checked` ACL verification under the creation mutex.
 
 ### Security
 
+- Postgres store open (`PG-OWNER-01`): included foreign tables (`relkind = 'f'`) in
+  `checkSchemaOwnership`, ran preflight inside a transaction that pins `schema_version` with
+  `ACCESS SHARE` and verifies `relkind = 'r'` and role ownership before any `SELECT`, preventing a
+  lower-trust role with `USAGE + CREATE` from executing a view or foreign table under the opener's
+  privileges.
+- Pages checks the gated commit SHA before building (`PAGE-GATE-01`), so a concurrent merge cannot
+  change which commit the dispatch publishes.
 - Updated transitive devDependency `cross-spawn` (`@modelcontextprotocol/client`) from `7.0.6` to
   `7.1.2`, resolving `GHSA-ghv9-86vm-4v8m` (`bun audit`: 0 vulnerabilities across 135 packages).
 - CLI MCP server: retained store ownership until `serveStdio` completes so stdin errors still run
