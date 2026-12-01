@@ -197,6 +197,14 @@ export interface StoreFindQuery {
   readonly choose: (index: TermIndexRead) => readonly MemoryId[];
 }
 
+/** What find and brief read when a store supports top-K indexed scoring in one snapshot. */
+export interface StoreFindTopQuery {
+  readonly scopes: readonly Scope[];
+  readonly terms: readonly QueryTerm[];
+  readonly keepStopWords: boolean;
+  readonly limit: number;
+}
+
 /** The writes available inside one store transaction. */
 export interface StoreTransaction {
   /**
@@ -309,6 +317,14 @@ export interface Store {
    * behind, in the index or in the store's files.
    */
   findByTerms(query: StoreFindQuery): Promise<readonly Memory[]>;
+  /**
+   * Optional fast path for `find` and `brief`: scores `query.terms` over `query.scopes` inside one
+   * snapshot and returns up to `query.limit` `{ memory, score }` results in ranked order. Stores
+   * that omit it fall back to `findByTerms`.
+   */
+  findTopByTerms?(
+    query: StoreFindTopQuery,
+  ): Promise<readonly { readonly memory: Memory; readonly score: number }[]>;
   /** Every committed outbox row, in seq order. */
   erasures(): Promise<readonly ErasureWork[]>;
   /** Every committed carrier outcome (StoreTransaction.settle), in any order. */

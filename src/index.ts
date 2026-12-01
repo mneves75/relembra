@@ -78,6 +78,7 @@ export type {
   Store,
   StoreEventsQuery,
   StoreFindQuery,
+  StoreFindTopQuery,
   StoreLiveQuery,
   StoreRecallQuery,
   StoreTransaction,

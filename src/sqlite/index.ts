@@ -141,6 +141,7 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
     selectLiveSummariesOne,
     selectWakeTopByScope,
     selectWakeScanByScope,
+    selectMemoriesByPositions,
   } = prepared;
 
   // One handle runs one thing at a time: a transaction's work can await, and anything else on
@@ -554,6 +555,34 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
       );
     },
 
+    findTopByTerms({ scopes, terms: queryTerms, keepStopWords, limit }) {
+      const unique = scopes.length <= 1 ? scopes : [...new Set(scopes)];
+      return enqueue(() =>
+        withBusyRetry(busyTimeoutMs, () => {
+          db.exec("BEGIN");
+          try {
+            const hits = terms.findTop(unique, queryTerms, keepStopWords, limit);
+            if (hits.length === 0) {
+              db.exec("COMMIT");
+              return [];
+            }
+            const rows = selectMemoriesByPositions.all(
+              JSON.stringify(hits.map((hit) => hit.position)),
+            ) as unknown as WakeRow[];
+            db.exec("COMMIT");
+            const byPos = new Map(rows.map((row) => [row.position, row]));
+            return hits.flatMap((hit) => {
+              const row = byPos.get(hit.position);
+              return row === undefined ? [] : [{ memory: memoryFromRow(row), score: hit.score }];
+            });
+          } catch (error) {
+            if (db.isTransaction) db.exec("ROLLBACK");
+            throw error;
+          }
+        }),
+      );
+    },
+
     close() {
       if (closing !== undefined) return closing;
       closed = true;
@@ -733,6 +762,11 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
         OR revision_number < 1 OR revision_number > 9007199254740991
         OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)
   `);
+  const selectMemoriesByPositions = db.prepare(`
+    SELECT position, ${MEMORY_COLUMNS}
+    FROM memories
+    WHERE position IN (SELECT value FROM json_each(?))
+  `);
   return {
     insertEvent,
     upsertMemory,
@@ -777,6 +811,7 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
     selectLiveSummariesOne,
     selectWakeTopByScope,
     selectWakeScanByScope,
+    selectMemoriesByPositions,
   };
 }
 

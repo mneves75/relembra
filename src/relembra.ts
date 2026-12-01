@@ -469,6 +469,16 @@ export function createRelembra<Context>(options: RelembraOptions<Context>): Rele
     if (parsed.terms.length === 0) return [];
     // Each scope once: a scope listed twice must not count its memories twice in N.
     const scopes = [...new Set(scope === undefined ? principal.readable : [scope])];
+    if (store.findTopByTerms !== undefined) {
+      return [
+        ...(await store.findTopByTerms({
+          scopes,
+          terms: parsed.terms,
+          keepStopWords: parsed.keepStopWords,
+          limit,
+        })),
+      ];
+    }
     const scores = new Map<MemoryId, number>();
     const memories = await store.findByTerms({
       scopes,
@@ -1004,14 +1014,24 @@ export function createRelembra<Context>(options: RelembraOptions<Context>): Rele
           // liveSummaries supplies every covering summary cleanly.
           const maxEntries =
             Math.floor(Math.max(0, budgetBytes - frameBytes("brief")) / MIN_MEMORY_LINE_BYTES) + 1;
-          const ranked = await store.findByTerms({
-            scopes: uniqueScopes,
-            terms: parsed.terms,
-            choose: (index) =>
-              scoreIndex(parsed, index)
-                .slice(0, maxEntries)
-                .map((scored) => scored.memoryId),
-          });
+          const ranked =
+            store.findTopByTerms !== undefined
+              ? (
+                  await store.findTopByTerms({
+                    scopes: uniqueScopes,
+                    terms: parsed.terms,
+                    keepStopWords: parsed.keepStopWords,
+                    limit: maxEntries,
+                  })
+                ).map((result) => result.memory)
+              : await store.findByTerms({
+                  scopes: uniqueScopes,
+                  terms: parsed.terms,
+                  choose: (index) =>
+                    scoreIndex(parsed, index)
+                      .slice(0, maxEntries)
+                      .map((scored) => scored.memoryId),
+                });
           const summaries =
             ranked.length > 0 && ranked.length < maxEntries
               ? briefSummaries(ranked, await store.liveSummaries({ scopes: uniqueScopes }))
