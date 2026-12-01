@@ -258,33 +258,45 @@
   /* ---------- Copy buttons ---------- */
 
   const copyTimers = new WeakMap();
-  const copyOriginals = new WeakMap();
+  const copyRafs = new WeakMap();
   let lastCopyMessage = "";
 
   function reportCopy(button, ok, label) {
     const status = button.nextElementSibling;
     window.clearTimeout(copyTimers.get(button));
-    if (!copyOriginals.has(button)) copyOriginals.set(button, Array.from(button.childNodes));
+    window.cancelAnimationFrame(copyRafs.get(button));
+    copyRafs.delete(button);
     button.removeAttribute("data-copied");
     button.removeAttribute("data-failed");
     let message = label;
     if (message === lastCopyMessage) message += "\u00A0";
     lastCopyMessage = message;
-    if (status) status.textContent = "";
-    button.setAttribute(ok ? "data-copied" : "data-failed", "");
-    button.textContent = label;
     if (status) {
-      window.requestAnimationFrame(() => {
-        status.textContent = message;
-      });
+      status.textContent = "";
+      status.removeAttribute("data-shown");
+    }
+    button.setAttribute(ok ? "data-copied" : "data-failed", "");
+    if (status) {
+      copyRafs.set(
+        button,
+        window.requestAnimationFrame(() => {
+          copyRafs.delete(button);
+          status.textContent = message;
+          status.setAttribute("data-shown", "");
+        }),
+      );
     }
     copyTimers.set(
       button,
       window.setTimeout(() => {
+        window.cancelAnimationFrame(copyRafs.get(button));
+        copyRafs.delete(button);
         button.removeAttribute("data-copied");
         button.removeAttribute("data-failed");
-        button.replaceChildren(...copyOriginals.get(button));
-        if (status) status.textContent = "";
+        if (status) {
+          status.textContent = "";
+          status.removeAttribute("data-shown");
+        }
       }, 1600),
     );
   }

@@ -17,6 +17,7 @@ import type {
   Store,
   StoreTransaction,
 } from "../ports.js";
+import { scoreIndex } from "../ranking.js";
 import { hasSufficientWakeCandidates } from "../render.js";
 import { type SqlClient, type SqlQuery, sqlState } from "./client.js";
 import { MIGRATIONS, migrate, quoted } from "./migrations.js";
@@ -429,16 +430,65 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
       return rows.map(memoryFromRow);
     },
 
-    async liveSummaries({ scopes }) {
-      if (scopes.length === 0) return [];
-      const rows = await client.query<MemoryRow>(
-        `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
-         WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb))
-           AND status = 'live'
-           AND sources IS NOT NULL`,
-        [JSON.stringify(scopes)],
-      );
-      return rows.map(memoryFromRow);
+    async briefCandidates({ scopes, terms, keepStopWords, maxEntries }) {
+      const unique = scopes.length <= 1 ? scopes : [...new Set(scopes)];
+      if (unique.length === 0 || terms.length === 0) return { ranked: [], summaries: [] };
+      const scopesJson = JSON.stringify(unique);
+      return snapshot(async (q) => {
+        const index = await readIndex(q, s, unique, terms);
+        const scored = scoreIndex({ terms, keepStopWords }, index);
+        if (scored.length === 0) return { ranked: [], summaries: [] };
+        const badMatched = await q.query<{ x: number }>(
+          `SELECT 1 AS x FROM ${s}.memories
+           WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+             AND status = 'live'
+             AND id IN (SELECT jsonb_array_elements_text($2::text::jsonb))
+             AND (char_length(id) = 0 OR octet_length(id) > 128
+               OR char_length(scope) = 0 OR octet_length(scope) > 256
+               OR revision_number < 1
+               OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)
+           LIMIT 1`,
+          [scopesJson, JSON.stringify(scored.map((hit) => hit.memoryId))],
+        );
+        if (badMatched.length > 0) return undefined;
+        const topIds = scored.slice(0, maxEntries).map((hit) => hit.memoryId);
+        const loaded = await q.query<MemoryRow>(
+          `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
+           WHERE id IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+             AND scope IN (SELECT jsonb_array_elements_text($2::text::jsonb))
+             AND status = 'live'`,
+          [JSON.stringify(topIds), scopesJson],
+        );
+        const byId = new Map(loaded.map((row) => [row.id, row]));
+        const ranked = topIds.flatMap((id) => {
+          const row = byId.get(id);
+          return row === undefined ? [] : [memoryFromRow(row)];
+        });
+        if (scored.length < maxEntries) {
+          const summaryRows = await q.query<MemoryRow>(
+            `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
+             WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+               AND status = 'live'
+               AND sources IS NOT NULL`,
+            [scopesJson],
+          );
+          return { ranked, summaries: summaryRows.map(memoryFromRow) };
+        }
+        const badSummary = await q.query<{ x: number }>(
+          `SELECT 1 AS x FROM ${s}.memories
+           WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+             AND status = 'live'
+             AND sources IS NOT NULL
+             AND (char_length(id) = 0 OR octet_length(id) > 128
+               OR char_length(scope) = 0 OR octet_length(scope) > 256
+               OR revision_number < 1
+               OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)
+           LIMIT 1`,
+          [scopesJson],
+        );
+        if (badSummary.length > 0) return undefined;
+        return { ranked, summaries: [] };
+      });
     },
 
     async wakeCandidates({ scopes, maxEntries }) {
@@ -462,12 +512,12 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
         const top = await q.query<MemoryRow>(
           `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
            WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb)) AND status = 'live'
-           ORDER BY seq DESC, id ASC
-           LIMIT $2::bigint`,
+           ORDER BY seq DESC
+           FETCH FIRST ($2::bigint) ROWS WITH TIES`,
           [scopesJson, fetchLimit],
         );
         if (top.length < fetchLimit) return top.map(memoryFromRow);
-        const cutoffRow = top[maxEntries - 1];
+        const cutoffRow = top.at(-1);
         if (cutoffRow === undefined) return undefined;
         const cutoffSeq = Number(cutoffRow.seq);
         const pinnedOrSummaries = await q.query<MemoryRow>(

@@ -148,6 +148,20 @@ export interface StoreWakeQuery {
   readonly maxEntries: number;
 }
 
+/** What briefCandidates reads: top ranked memories and covering summary candidates from one snapshot. */
+export interface StoreBriefQuery {
+  readonly scopes: readonly Scope[];
+  readonly terms: readonly QueryTerm[];
+  readonly keepStopWords: boolean;
+  readonly maxEntries: number;
+}
+
+/** The single-snapshot candidate set returned by Store.briefCandidates. */
+export interface StoreBriefCandidates {
+  readonly ranked: readonly Memory[];
+  readonly summaries: readonly Memory[];
+}
+
 /**
  * How often a term occurs in one memory's tokens: counting every token (`all`), and counting
  * only the tokens that are not stop words (`kept`). The ranker uses `kept`, or `all` for a query
@@ -295,10 +309,13 @@ export interface Store {
    */
   liveMemories(query: StoreLiveQuery): Promise<readonly Memory[]>;
   /**
-   * Returns every live summary (`sources !== undefined`) in `query.scopes`, filtered by scope in
-   * the read itself. Optional: stores that omit it fall back to `liveMemories`.
+   * Optional single-snapshot fast path for `brief`: returns up to `query.maxEntries` ranked live
+   * memories for `(query.terms, query.keepStopWords)` over `query.scopes` and (when fewer than
+   * `query.maxEntries` match) all live summaries in `query.scopes`, from one consistent snapshot.
+   * Returns `undefined` when any matched memory or candidate summary has invalid stored metadata,
+   * so the caller falls back to `liveMemories` and reproduces the exact validation error.
    */
-  liveSummaries?(query: StoreLiveQuery): Promise<readonly Memory[]>;
+  briefCandidates?(query: StoreBriefQuery): Promise<StoreBriefCandidates | undefined>;
   /**
    * Returns a superset of the first `query.maxEntries` memories in `wakeOrder` over
    * `query.scopes` (all pinned memories, all live summaries and their live sources, and the newest

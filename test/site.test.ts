@@ -679,6 +679,14 @@ describe("site: the page", () => {
       );
       expect(statusSibling).toBeDefined();
     }
+    const js = readFileSync(join(site, "assets", "site.js"), "utf8");
+    const reportFn = js.slice(
+      js.indexOf("function reportCopy("),
+      js.indexOf("async function copyCommand("),
+    );
+    // Keep button text intact (WCAG 2.5.3 Label in Name) and cancel pending rAF on replace/clear.
+    expect(reportFn).not.toContain("button.textContent");
+    expect(reportFn).toContain("cancelAnimationFrame(copyRafs.get(button))");
     const mainEl = all.find((el) => el.tag === "main");
     expect(mainEl?.attrs.get("id")).toBe("main");
     expect(mainEl?.attrs.get("tabindex")).toBe("-1");

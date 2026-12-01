@@ -247,10 +247,13 @@ redactions, until the memory's own `redact` line arrives).
 
 Invariants:
 
-- `NoResurrection`: no memory that became non-live (`retracted`, `superseded`, `redacted`, or
-  `awaiting_tombstone`) ever returns to `live`.
-- `NoLiveOverAwaitingTombstone`: once a redacted-form line owes a tombstone/redact, the memory
-  cannot remain or become `live` before its `redact` line arrives.
+- `NoResurrection`: checks the outer replay state — no memory whose outer state became non-live
+  (`retracted`, `superseded`, `redacted`, or `awaiting_tombstone`) ever returns to outer state
+  `live`. (A redacted-form event over an existing live row enters outer state `awaiting_redact`
+  while preserving `subStatus = "live"` until its matching `redact` event arrives.)
+- `NoLiveOverAwaitingTombstone`: checks the outer replay state — once a redacted-form line owes a
+  tombstone or redact, the memory's outer state cannot remain or become `live` before its `redact`
+  line arrives (`awaiting_redact` keeps `subStatus` only to track the pre-existing stored status).
 - `FinishLeavesNoOwedTombstones`: once `Finish` succeeds, no memory owes a tombstone or remains in
   `awaiting_tombstone` or `awaiting_redact`.
 - `RedactedIsFinal`: once `redacted`, a memory stays `redacted`.

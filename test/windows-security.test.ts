@@ -164,6 +164,25 @@ describe("PowerShell security program invariants", () => {
     ].map((m) => m[1]);
     expect(fnNames.length).toBeGreaterThanOrEqual(15);
     expect(fnNames.filter((n) => !n?.startsWith("F_"))).toEqual([]);
+    // Script-level lookup tables use the $G_ prefix so case-insensitive locals never shadow them.
+    const preamble = WINDOWS_SECURITY_PROGRAM.slice(
+      0,
+      WINDOWS_SECURITY_PROGRAM.indexOf("function "),
+    );
+    const globals = [...preamble.matchAll(/^\$([A-Za-z0-9_]+)\s*=/gm)]
+      .map((m) => m[1])
+      .filter((g) => g !== "ErrorActionPreference");
+    expect(globals.length).toBeGreaterThanOrEqual(4);
+    expect(globals.filter((g) => !g?.startsWith("G_"))).toEqual([]);
+    // In create-checked mode, existing ancestors are validated under the mutex BEFORE checking
+    // whether another creator already created the store file.
+    const createBranch = WINDOWS_SECURITY_PROGRAM.slice(
+      WINDOWS_SECURITY_PROGRAM.indexOf("elseif($m -eq 'create' -or $m -eq 'create-checked')"),
+    );
+    const existingLoopPos = createBranch.indexOf("if($m -eq 'create-checked')");
+    const storeCheckPos = createBranch.indexOf("if(F_TE $q.store)");
+    expect(existingLoopPos).toBeGreaterThan(0);
+    expect(storeCheckPos).toBeGreaterThan(existingLoopPos);
     expect(WINDOWS_SECURITY_ENCODED_PROGRAM.length).toBeLessThan(27_000);
     for (const alias of [
       "AC",

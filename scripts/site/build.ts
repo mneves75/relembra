@@ -68,7 +68,13 @@ export async function buildSiteCss(): Promise<string> {
   });
   const header =
     "/* relembra (MIT), minified from site/assets/site.css by scripts/site/build.ts. Do not edit. */\n";
-  return header + (await only(result, "the page stylesheet"));
+  // Bun 1.4.4 omits quotes around `format(woff2)` while 1.4.6 keeps `format("woff2")`; normalize
+  // so every Bun version produces identical bytes.
+  const css = (await only(result, "the page stylesheet")).replace(
+    /\bformat\(woff2\)/g,
+    'format("woff2")',
+  );
+  return header + css;
 }
 
 if (import.meta.main) {

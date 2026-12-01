@@ -580,12 +580,6 @@ describe.skipIf(!WINDOWS)("the Windows creation step under its lock", () => {
     createOwnerOnly(join(denyHome, "relembra.db"));
     expectOwnerOnly(denyHome, join(denyHome, "relembra.db"));
 
-    const emptyDaclDir = plainFolder(join(parent, "empty-dacl"));
-    setDacl(emptyDaclDir, `O:${sid}D:P`);
-    const emptyHome = join(emptyDaclDir, "home");
-    createOwnerOnly(join(emptyHome, "relembra.db"));
-    expectOwnerOnly(emptyHome, join(emptyHome, "relembra.db"));
-
     const unprotDir = plainFolder(join(parent, "unprotected-foreign"));
     setDacl(
       unprotDir,

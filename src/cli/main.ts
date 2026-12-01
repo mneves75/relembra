@@ -940,9 +940,9 @@ export async function main(
     checkStoreHome(path);
     store = openSqliteStore({ path });
     if (server) {
+      await serveStdio(env, scopes, store);
       const closing = store;
       store = undefined;
-      await serveStdio(env, scopes, closing);
       try {
         await closing.close();
       } catch (error) {

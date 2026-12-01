@@ -139,6 +139,9 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
     selectLive,
     selectLiveSummaries,
     selectLiveSummariesOne,
+    selectBadMetadataByPositions,
+    selectBadSummary,
+    selectBadSummaryOne,
     selectWakeTopByScope,
     selectWakeScanByScope,
     selectMemoriesByPositions,
@@ -464,18 +467,57 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
       );
     },
 
-    liveSummaries({ scopes }) {
-      if (scopes.length === 0) return Promise.resolve([]);
-      const unique = scopes.length === 1 ? scopes : [...new Set(scopes)];
+    briefCandidates({ scopes, terms: queryTerms, keepStopWords, maxEntries }) {
+      const unique = scopes.length <= 1 ? scopes : [...new Set(scopes)];
+      if (unique.length === 0 || queryTerms.length === 0) {
+        return Promise.resolve({ ranked: [], summaries: [] });
+      }
       const single = unique.length === 1 ? unique[0] : undefined;
       return enqueue(() =>
-        withBusyRetry(busyTimeoutMs, () =>
-          (
-            (single !== undefined
-              ? selectLiveSummariesOne.all(single)
-              : selectLiveSummaries.all(JSON.stringify(unique))) as unknown as MemoryRow[]
-          ).map(memoryFromRow),
-        ),
+        withBusyRetry(busyTimeoutMs, () => {
+          db.exec("BEGIN");
+          try {
+            const { hits, matchedPositions } = terms.findTopWithMatched(
+              unique,
+              queryTerms,
+              keepStopWords,
+              maxEntries,
+            );
+            if (hits.length === 0) {
+              db.exec("COMMIT");
+              return { ranked: [], summaries: [] };
+            }
+            if (selectBadMetadataByPositions.get(JSON.stringify(matchedPositions)) !== undefined) {
+              db.exec("COMMIT");
+              return undefined;
+            }
+            const rows = selectMemoriesByPositions.all(
+              JSON.stringify(hits.map((hit) => hit.position)),
+            ) as unknown as WakeRow[];
+            const byPos = new Map(rows.map((row) => [row.position, row]));
+            const ranked = hits.flatMap((hit) => {
+              const row = byPos.get(hit.position);
+              return row === undefined ? [] : [memoryFromRow(row)];
+            });
+            if (hits.length < maxEntries) {
+              const summaryRows = (single !== undefined
+                ? selectLiveSummariesOne.all(single)
+                : selectLiveSummaries.all(JSON.stringify(unique))) as unknown as MemoryRow[];
+              db.exec("COMMIT");
+              return { ranked, summaries: summaryRows.map(memoryFromRow) };
+            }
+            const badSummary =
+              single !== undefined
+                ? selectBadSummaryOne.get(single)
+                : selectBadSummary.get(JSON.stringify(unique));
+            db.exec("COMMIT");
+            if (badSummary !== undefined) return undefined;
+            return { ranked, summaries: [] };
+          } catch (error) {
+            if (db.isTransaction) db.exec("ROLLBACK");
+            throw error;
+          }
+        }),
       );
     },
 
@@ -506,7 +548,7 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
             frontier.sort((a, b) =>
               a.seq !== b.seq ? b.seq - a.seq : a.id === b.id ? 0 : a.id < b.id ? -1 : 1,
             );
-            const cutoffRow = frontier[maxEntries - 1];
+            const cutoffRow = frontier[Math.min(frontier.length, fetchLimit) - 1];
             if (cutoffRow === undefined) {
               db.exec("COMMIT");
               return undefined;
@@ -778,6 +820,37 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
     FROM memories
     WHERE scope = ? AND status = 'live' AND sources IS NOT NULL
   `);
+  const badMetadataPredicate = `
+    length(CAST(id AS BLOB)) = 0 OR length(CAST(id AS BLOB)) > 128
+    OR length(CAST(scope AS BLOB)) = 0 OR length(CAST(scope AS BLOB)) > 256
+    OR revision_number < 1 OR revision_number > 9007199254740991
+    OR revised_at < -8640000000000000 OR revised_at > 8640000000000000
+  `;
+  const selectBadMetadataByPositions = db.prepare(`
+    SELECT 1 AS x
+    FROM memories
+    WHERE position IN (SELECT value FROM json_each(?))
+      AND (${badMetadataPredicate})
+    LIMIT 1
+  `);
+  const selectBadSummary = db.prepare(`
+    SELECT 1 AS x
+    FROM memories
+    WHERE scope IN (SELECT value FROM json_each(?))
+      AND status = 'live'
+      AND sources IS NOT NULL
+      AND (${badMetadataPredicate})
+    LIMIT 1
+  `);
+  const selectBadSummaryOne = db.prepare(`
+    SELECT 1 AS x
+    FROM memories
+    WHERE scope = ?
+      AND status = 'live'
+      AND sources IS NOT NULL
+      AND (${badMetadataPredicate})
+    LIMIT 1
+  `);
   const selectWakeTopByScope = db.prepare(`
     SELECT position, ${MEMORY_COLUMNS}
     FROM memories
@@ -792,10 +865,7 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
       AND (sources IS NOT NULL
         OR pinned = 1
         OR (position < ? AND seq >= ?)
-        OR length(id) = 0 OR (length(id) > 32 AND length(CAST(id AS BLOB)) > 128)
-        OR length(scope) = 0 OR (length(scope) > 64 AND length(CAST(scope AS BLOB)) > 256)
-        OR revision_number < 1 OR revision_number > 9007199254740991
-        OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)
+        OR ${badMetadataPredicate})
   `);
   const selectMemoriesByPositions = db.prepare(`
     SELECT position, ${MEMORY_COLUMNS}
@@ -844,6 +914,9 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
     selectLive,
     selectLiveSummaries,
     selectLiveSummariesOne,
+    selectBadMetadataByPositions,
+    selectBadSummary,
+    selectBadSummaryOne,
     selectWakeTopByScope,
     selectWakeScanByScope,
     selectMemoriesByPositions,

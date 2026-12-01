@@ -221,4 +221,74 @@ describe("wakeCandidates fast path parity", () => {
       dir.remove();
     }
   });
+
+  test("SQLite wake catches NUL-containing overlong IDs outside the candidate window (M3) and keeps fast path with one untrusted newest note (M5)", async () => {
+    const dir = tempDir();
+    const dbPath = join(dir.path, "store", "relembra.db");
+    const store = openSqliteStore({ path: dbPath });
+    try {
+      let tick = 0;
+      const principal = {
+        id: "owner",
+        readable: [SCOPE],
+        writable: [SCOPE],
+        promotable: [],
+        owned: [SCOPE],
+      };
+      const relembra = createRelembra({
+        store,
+        policy: () => principal,
+        clock: { now: () => ++tick },
+      });
+      const oldest = await relembra.note({}, { scope: SCOPE, text: "Oldest note.", provenance });
+      for (let i = 1; i <= 80; i++) {
+        await relembra.note({}, { scope: SCOPE, text: `Trusted fact ${i}.`, provenance });
+      }
+      await relembra.note(
+        {},
+        {
+          scope: SCOPE,
+          text: "Single untrusted newest note.",
+          provenance: { ...provenance, trust: "untrusted" },
+        },
+      );
+      // M5: 320-byte budget has maxEntries = 20; 1 untrusted newest note must NOT force full-scan fallback.
+      const candidates = await store.wakeCandidates?.({ scopes: [SCOPE], maxEntries: 20 });
+      expect(candidates).toBeDefined();
+      const fallbackStore: Store = {
+        transaction: (work) => store.transaction(work),
+        recall: (q) => store.recall(q),
+        liveMemories: (q) => store.liveMemories(q),
+        findByTerms: (q) => store.findByTerms(q),
+        erasures: () => store.erasures(),
+        settlements: () => store.settlements(),
+        pendingErasures: (q) => store.pendingErasures(q),
+        pendingErasureCount: () => store.pendingErasureCount(),
+        recordExposure: (e) => store.recordExposure(e),
+        events: (q) => store.events(q),
+      };
+      const fallback = createRelembra({ store: fallbackStore, policy: () => principal });
+      expect(await relembra.wake({}, { budgetBytes: 320 })).toEqual(
+        await fallback.wake({}, { budgetBytes: 320 }),
+      );
+
+      // M3: NUL-containing >128B id on an older row outside the candidate window still throws TypeError.
+      await store.close();
+      const raw = new DatabaseSync(dbPath);
+      raw
+        .prepare("UPDATE memories SET id = ? WHERE id = ?")
+        .run(`a\0${"x".repeat(130)}`, oldest.id);
+      raw.close();
+      const reopened = openSqliteStore({ path: dbPath });
+      try {
+        const broken = createRelembra({ store: reopened, policy: () => principal });
+        await expect(broken.wake({}, { budgetBytes: 320 })).rejects.toThrow(TypeError);
+      } finally {
+        await reopened.close();
+      }
+    } finally {
+      await store.close().catch(() => {});
+      dir.remove();
+    }
+  });
 });

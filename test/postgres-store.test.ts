@@ -771,4 +771,88 @@ describePostgres("postgres store: contention and transactions (IMPLEMENTATION-PL
       noOpStore.transaction((tx) => tx.putFence({ key: "k-40003", epoch: 1 })),
     ).rejects.toBeInstanceOf(StoreCommitUnknownError);
   });
+
+  test("Postgres wakeCandidates preserves JS tie order across tied seq (M4) and keeps fast path with one untrusted newest note (M5), and briefCandidates validates metadata (M1/M2)", async () => {
+    const store = await open();
+    const relembra = relembraOver(store, "pg-fast-paths");
+    const fallbackStore: Store = {
+      transaction: (work) => store.transaction(work),
+      recall: (q) => store.recall(q),
+      liveMemories: (q) => store.liveMemories(q),
+      findByTerms: (q) => store.findByTerms(q),
+      erasures: () => store.erasures(),
+      settlements: () => store.settlements(),
+      pendingErasures: (q) => store.pendingErasures(q),
+      pendingErasureCount: () => store.pendingErasureCount(),
+      recordExposure: (e) => store.recordExposure(e),
+      events: (q) => store.events(q),
+    };
+    const fallback = relembraOver(fallbackStore, "pg-fast-paths-fallback");
+
+    // M4: 53 directly seeded live rows sharing seq = 500: "🐱" sorts before "\uE000" in JS UTF-16
+    // order (0xD83D < 0xE000), while UTF-8/C collation puts U+E000 first. FETCH FIRST ... WITH TIES
+    // keeps the entire tied boundary so wakeOrder never drops "🐱".
+    await store.transaction(async (tx) => {
+      for (let i = 0; i < 52; i++) {
+        const id = `\uE000-${String(i).padStart(2, "0")}`;
+        await tx.putMemory({
+          id,
+          scope: SCOPE,
+          seq: 500,
+          pinned: false,
+          notedAt: 1000,
+          revision: {
+            number: 1,
+            text: `Deploy tied ${i}.`,
+            at: 1000,
+            provenance: { ...provenance, trust: "owner", opId: `tied-op-${i}` },
+          },
+          status: "live",
+        });
+      }
+      await tx.putMemory({
+        id: "🐱",
+        scope: SCOPE,
+        seq: 500,
+        pinned: false,
+        notedAt: 1000,
+        revision: {
+          number: 1,
+          text: "Deploy cat first.",
+          at: 1000,
+          provenance: { ...provenance, trust: "owner", opId: "tied-op-cat" },
+        },
+        status: "live",
+      });
+    });
+
+    const catWake = await relembra.wake(null, { budgetBytes: 320 });
+    expect(catWake).toEqual(await fallback.wake(null, { budgetBytes: 320 }));
+    expect(catWake.memoryIds[0]).toBe("🐱");
+
+    // M5: one untrusted newest note above 60 trusted notes stays on the wakeCandidates fast path.
+    for (let i = 0; i < 10; i++) {
+      await relembra.note(null, { scope: SCOPE, text: `Trusted deploy ${i}.`, provenance });
+    }
+    await relembra.note(null, {
+      scope: SCOPE,
+      text: "Untrusted newest note.",
+      provenance: { ...provenance, trust: "untrusted" },
+    });
+    expect(await store.wakeCandidates?.({ scopes: [SCOPE], maxEntries: 20 })).toBeDefined();
+    expect(await relembra.wake(null, { budgetBytes: 320 })).toEqual(
+      await fallback.wake(null, { budgetBytes: 320 }),
+    );
+
+    // M1/M2: briefCandidates matches full scan and refuses corrupt metadata beyond maxEntries.
+    expect(await relembra.brief(null, { topic: "deploy", budgetBytes: 320 })).toEqual(
+      await fallback.brief(null, { topic: "deploy", budgetBytes: 320 }),
+    );
+    await admin.unsafe(`UPDATE ${schema}.memories SET revision_number = 0 WHERE id = $1`, [
+      "\uE000-51",
+    ]);
+    await expect(relembra.brief(null, { topic: "deploy", budgetBytes: 20 })).rejects.toThrow(
+      TypeError,
+    );
+  });
 });

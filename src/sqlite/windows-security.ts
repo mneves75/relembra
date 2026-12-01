@@ -163,14 +163,15 @@ try{
 F_CL $lk
 try{$hd=$lk.WaitOne(10000)}catch [Threading.AbandonedMutexException]{$hd=$true}
 if(-not $hd){throw 'another process is still creating the store folder'}
+if($m -eq 'create-checked'){
+$tr=F_TR $G_QO;$ec=$q.existing.Count
+for($i=0;$i -lt $ec;$i++){$ac=F_RF $q.existing[$i];F_CC $ac ($i -eq ($ec-1)) $tr}
+}
 if(F_TE $q.store){
 F_CFL $q.store;F_CF $q.folder $true;$res='exists'
 }else{
 if($m -eq 'create'){
 foreach($ex in $q.chain){$ac=F_RF $ex.path;if($ac.ownerSid -ne $ex.ownerSid -or $ac.dacl -cne $ex.dacl){throw 'the store folder ancestry changed during verification'}}
-}else{
-$tr=F_TR $G_QO;$ec=$q.existing.Count
-for($i=0;$i -lt $ec;$i++){$ac=F_RF $q.existing[$i];F_CC $ac ($i -eq ($ec-1)) $tr}
 }
 $res=F_NP $q
 }

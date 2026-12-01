@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
   BudgetError,
   createRelembra,
@@ -237,8 +238,100 @@ describe("brief indexed fast path parity", () => {
       expect(await relembra.brief({}, { topic: "absent", budgetBytes: 9500 })).toEqual(
         await fallback.brief({}, { topic: "absent", budgetBytes: 9500 }),
       );
-    } finally {
+
+      // M2: corrupt metadata on an unreturned ranked hit (beyond maxEntries) still throws TypeError.
+      const dbPath = join(dir.path, "store", "relembra.db");
+      const lowHit = await relembra.note({}, { scope: SCOPE, text: "Deploy low.", provenance });
+      await relembra.note({}, { scope: SCOPE, text: "Deploy high.", provenance });
       await store.close();
+      const raw = new DatabaseSync(dbPath);
+      raw.prepare("UPDATE memories SET revision_number = 0 WHERE id = ?").run(lowHit.id);
+      raw.close();
+      const reopened = openSqliteStore({ path: dbPath });
+      try {
+        const broken = createRelembra({ store: reopened, policy: () => principal });
+        await expect(broken.brief({}, { topic: "deploy", budgetBytes: 20 })).rejects.toThrow(
+          TypeError,
+        );
+      } finally {
+        await reopened.close();
+      }
+    } finally {
+      await store.close().catch(() => {});
+      dir.remove();
+    }
+  });
+
+  test("single-snapshot briefCandidates validates corrupt covering summaries without breaking unrelated corrupt summaries", async () => {
+    const dir = tempDir();
+    const dbPath = join(dir.path, "store", "relembra.db");
+    const store = openSqliteStore({ path: dbPath });
+    try {
+      let tick = 0;
+      const principal = {
+        id: "owner",
+        readable: [SCOPE],
+        writable: [SCOPE],
+        promotable: [],
+        owned: [SCOPE],
+      };
+      const relembra = createRelembra({
+        store,
+        policy: () => principal,
+        clock: { now: () => ++tick },
+      });
+      const covered = await relembra.note({}, { scope: SCOPE, text: "Deploy alpha.", provenance });
+      const unrelated = await relembra.note({}, { scope: SCOPE, text: "Unrelated.", provenance });
+      const badUnrelatedSummary = await relembra.submitSummary(
+        {},
+        {
+          scope: SCOPE,
+          sources: [{ memoryId: unrelated.id, revision: 1 }],
+          text: "Summary of unrelated.",
+          provenance,
+        },
+      );
+      const coveringSummary = await relembra.submitSummary(
+        {},
+        {
+          scope: SCOPE,
+          sources: [{ memoryId: covered.id, revision: 1 }],
+          text: "Summary of alpha.",
+          provenance,
+        },
+      );
+      for (let i = 0; i < 5; i++) {
+        await relembra.note({}, { scope: SCOPE, text: `Deploy note ${i}.`, provenance });
+      }
+      await store.close();
+      // Corrupt only the UNCOVERING summary: brief("deploy") must succeed (matching full scan).
+      const raw = new DatabaseSync(dbPath);
+      raw
+        .prepare("UPDATE memories SET revision_number = 0 WHERE id = ?")
+        .run(badUnrelatedSummary.id);
+      raw.close();
+      const reopened1 = openSqliteStore({ path: dbPath });
+      try {
+        const r1 = createRelembra({ store: reopened1, policy: () => principal });
+        const out = await r1.brief({}, { topic: "deploy", budgetBytes: 200 });
+        expect(out.memoryIds.length).toBeGreaterThan(0);
+      } finally {
+        await reopened1.close();
+      }
+      // Now corrupt the COVERING summary: brief("deploy") must throw TypeError even under tight budget.
+      const raw2 = new DatabaseSync(dbPath);
+      raw2.prepare("UPDATE memories SET revision_number = 0 WHERE id = ?").run(coveringSummary.id);
+      raw2.close();
+      const reopened2 = openSqliteStore({ path: dbPath });
+      try {
+        const r2 = createRelembra({ store: reopened2, policy: () => principal });
+        await expect(r2.brief({}, { topic: "deploy", budgetBytes: 200 })).rejects.toThrow(
+          TypeError,
+        );
+      } finally {
+        await reopened2.close();
+      }
+    } finally {
       dir.remove();
     }
   });
