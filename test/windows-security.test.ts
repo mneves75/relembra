@@ -8,11 +8,13 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  createCheckedWindowsStore,
   createStoreUnderLock,
   requestJson,
   storeFolderSddl,
   storeLockName,
   storeLockSddl,
+  WINDOWS_SECURITY_PROGRAM,
 } from "../src/sqlite/windows-security.js";
 
 const USER = "S-1-5-21-1-2-3-1001";
@@ -78,5 +80,122 @@ describe("the request PowerShell reads from stdin", () => {
     const written = readFileSync(stdin, "utf8");
     expect(written).toMatch(ASCII);
     expect(JSON.parse(written)).toMatchObject({ mode: "create", folder, paths: [folder] });
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "createCheckedWindowsStore sends mode create-checked with existing chain and pure ASCII",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "relembra-ps-"));
+      dirs.push(dir);
+      const stdin = join(dir, "stdin.json");
+      const shell = join(dir, "powershell");
+      writeFileSync(shell, `#!/bin/sh\ncat > '${stdin}'\nprintf '"created"'\n`);
+      chmodSync(shell, 0o700);
+      const existing = ["C:\\", "C:\\Users", "C:\\Users\\João"];
+      const folder = "C:\\Users\\João\\.relembra";
+      expect(
+        createCheckedWindowsStore(
+          shell,
+          `${folder}\\relembra.db`,
+          folder,
+          [folder],
+          existing,
+          USER,
+          ACCOUNTS,
+        ),
+      ).toBe("created");
+      const written = readFileSync(stdin, "utf8");
+      expect(written).toMatch(ASCII);
+      const parsed = JSON.parse(written) as Record<string, unknown>;
+      expect(parsed).toMatchObject({
+        mode: "create-checked",
+        store: `${folder}\\relembra.db`,
+        folder,
+        paths: [folder],
+        existing,
+        ownerSid: USER,
+        accounts: ACCOUNTS,
+        sddl: storeFolderSddl(USER, ACCOUNTS),
+        lockName: storeLockName(USER, folder),
+        lockSddl: storeLockSddl(USER, ACCOUNTS),
+      });
+      expect("chain" in parsed).toBe(false);
+    },
+  );
+});
+
+describe("PowerShell security program invariants", () => {
+  test("avoids PowerShell utility cmdlets and Get-Acl, and includes every SDDL token", () => {
+    expect(WINDOWS_SECURITY_PROGRAM).not.toMatch(
+      /\b(ConvertFrom-Json|ConvertTo-Json|New-Object|Get-Acl)\b/,
+    );
+    expect(WINDOWS_SECURITY_PROGRAM).toContain("Confirm-ChainFolder");
+    expect(WINDOWS_SECURITY_PROGRAM).toContain("New-PrivateStore");
+    for (const alias of [
+      "AC",
+      "AN",
+      "AO",
+      "AU",
+      "BA",
+      "BG",
+      "BO",
+      "BU",
+      "CG",
+      "CO",
+      "ED",
+      "IU",
+      "LS",
+      "NO",
+      "NS",
+      "NU",
+      "OW",
+      "PS",
+      "PU",
+      "RC",
+      "RD",
+      "RU",
+      "SO",
+      "SU",
+      "SY",
+      "WD",
+      "WR",
+    ]) {
+      expect(WINDOWS_SECURITY_PROGRAM).toContain(`$ALIASES['${alias}']`);
+    }
+    for (const right of [
+      "GA",
+      "GX",
+      "GW",
+      "GR",
+      "RC",
+      "SD",
+      "WD",
+      "WO",
+      "FA",
+      "FR",
+      "FW",
+      "FX",
+      "KA",
+      "KR",
+      "KW",
+      "KX",
+      "CC",
+      "DC",
+      "LC",
+      "SW",
+      "RP",
+      "WP",
+      "DT",
+      "LO",
+      "CR",
+    ]) {
+      expect(WINDOWS_SECURITY_PROGRAM).toContain(`$RIGHTS['${right}']`);
+    }
+    for (const flag of ["OI", "CI", "NP", "IO", "ID", "SA", "FA", "TP", "CR"]) {
+      expect(WINDOWS_SECURITY_PROGRAM).toContain(`'${flag}'`);
+    }
+    for (const aceType of ["A", "XA", "OA", "ZA", "D", "XD", "OD"]) {
+      expect(WINDOWS_SECURITY_PROGRAM).toContain(`'${aceType}'`);
+    }
   });
 });
