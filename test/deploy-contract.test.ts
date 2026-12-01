@@ -671,7 +671,7 @@ describe.skipIf(NO_RELEASE_TOOLING)(
       const run = prd(f);
       expect(run.status).toBe(1);
       expect(run.stderr).toContain("origin/main is now");
-      expect(run.stderr).toContain("pages.yml would publish it");
+      expect(run.stderr).toContain("redo hmo on the new main");
       expect({ tagged: tagged(f), gh: ghCalls(f) }).toEqual({ tagged: false, gh: [] });
     });
   },

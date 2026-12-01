@@ -453,12 +453,12 @@ prd() {
     [ "$gate_waivers" != "$(json "$plan/plan.json" waiverIds)" ]; then
     refuse "the security gate record changed since hmo (now $gate_verdict${gate_waivers:+ $gate_waivers}); redo hmo"
   fi
-  # pages.yml runs on main as it is on the remote: it must still be this commit.
+  # The release plan applies only while origin/main is still the planned commit.
   git fetch -q origin || refuse "cannot fetch origin"
   local main
   main=$(git rev-parse origin/main) || refuse "origin/main is unknown"
   [ "$main" = "$head" ] ||
-    refuse "origin/main is now ${main:0:7}, not the plan's ${head:0:7}: pages.yml would publish it; redo hmo on the new main"
+    refuse "origin/main is now ${main:0:7}, not the plan's ${head:0:7}; redo hmo on the new main"
   no_tag_anywhere
 
   # The tag: annotated with the verdict, on the remote before the release so --verify-tag holds.
