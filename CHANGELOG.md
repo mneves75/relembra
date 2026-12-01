@@ -13,11 +13,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
   byte-for-byte output parity. On a 20,000-memory SQLite store (CPU p50), Bun `find` dropped
   46.7% (5.25 → 2.80 ms), `wake` dropped 81.8% (32.52 → 5.91 ms), and `brief` dropped 94.8%
   (126.50 → 6.53 ms); Node 26 dropped 28.8% (`find`), 90.0% (`wake`), and 93.1% (`brief`).
-- Landing page (`site/`): deterministic minified stylesheet (`site/assets/site.min.css`),
-  normalized fallback font metrics (`font-size-adjust: from-font`), deferred below-the-fold
-  rendering (`content-visibility: auto` with `contain-intrinsic-size`), lazy-loaded video, and
-  declarative Invoker Commands (`command="--copy"`) with WCAG 2.5.3 Label-in-Name external
-  `.cmd__tip` status regions.
+- Landing page (`site/`): normalized fallback font metrics (`font-size-adjust: from-font`),
+  deferred below-the-fold rendering (`content-visibility: auto` with `contain-intrinsic-size`),
+  lazy-loaded video, and declarative Invoker Commands (`command="--copy"`) with WCAG 2.5.3
+  Label-in-Name external `.cmd__tip` status regions.
 - CI pipeline: decoupled Unix and Windows CLI builds (`cli-unix`, `cli-windows`) and Linux/Windows
   Bun test lanes (`bun-linux-arm`, `bun-windows`) while preserving all 21 required status checks on
   `main`, plus single-spawn Windows `create-checked` ACL verification under the creation mutex.

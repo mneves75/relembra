@@ -12,7 +12,7 @@
  * - an in-page link points at an id that does not exist;
  * - an inline script is not covered by the CSP hash, so the browser blocks it;
  * - a personal project or a private name reaches the public page;
- * - site/assets/site.min.js or site/assets/site.min.css is stale, or the first visit outgrows its byte budget.
+ * - site/assets/site.min.js is stale, or the first visit outgrows its byte budget.
  */
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -20,12 +20,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { runInNewContext } from "node:vm";
-import {
-  buildSiteBundle,
-  buildSiteCss,
-  buildSiteScript,
-  minifyCss,
-} from "../scripts/site/build.js";
+import { buildSiteBundle, buildSiteScript } from "../scripts/site/build.js";
 import { createHash as siteCreateHash } from "../scripts/site/crypto.js";
 import { isDeepStrictEqual as siteDeepEqual } from "../scripts/site/util.js";
 
@@ -135,20 +130,6 @@ describe("site: the browser bundle", () => {
     // the IIFE's own directive), then the IIFE; no module syntax
     expect(fresh).toMatch(/^\/\*[^\n]*\*\/\n"use strict";\(\(\)=>\{(?!"use strict")/);
     expect(fresh).not.toMatch(/(^|[;}])\s*(import|export)\b/m);
-  });
-
-  test("site/assets/site.min.css is a fresh minified build of site.css (run `bun run build:site`)", async () => {
-    const committed = readFileSync(join(site, "assets", "site.min.css"), "utf8");
-    const fresh = await buildSiteCss();
-    expect(committed === fresh).toBe(true);
-    // the page loads the minified stylesheet, never the source beside it
-    expect(html).toContain('<link rel="stylesheet" href="assets/site.min.css">');
-    expect(html).not.toContain('href="assets/site.css"');
-    // CSS escape terminators, escaped combinators, and comment token boundaries stay intact (SITE-BUILD-01).
-    expect(minifyCss(".\\31  span { color: red; }")).toBe(".\\31  span{color:red}");
-    expect(minifyCss("body { font-family: foo/*c*/bar; }")).toBe("body{font-family:foo bar}");
-    expect(minifyCss("a/**/.b { color: red; }")).toBe("a.b{color:red}");
-    expect(minifyCss(".a\\> .b { color: red; }")).toBe(".a\\> .b{color:red}");
   });
 
   test("runs the library with browser globals only", async () => {
@@ -722,8 +703,8 @@ describe("site: the page", () => {
 describe("site: first-load bytes", () => {
   // What a first visit fetches from site/ before any interaction: the page, its stylesheet, its
   // scripts, the preloaded fonts and the icon (the video poster comes from gh-pages). GitHub Pages
-  // sends text gzipped and woff2 as it is. Measured at 124,200; the budget allows about 5% more.
-  const BUDGET = 130_410;
+  // sends text gzipped and woff2 as it is. The budget allows ~5% headroom above the measured ~124.8 KB.
+  const BUDGET = 131_000;
 
   async function firstLoad(read: (path: string) => Uint8Array<ArrayBuffer>) {
     const page = new TextDecoder().decode(read("index.html"));
@@ -754,7 +735,7 @@ describe("site: first-load bytes", () => {
       "assets/fonts/instrument-sans-latin.woff2",
       "assets/fonts/martian-mono-latin.woff2",
       "assets/relembra.js",
-      "assets/site.min.css",
+      "assets/site.css",
       "assets/site.min.js",
       "index.html",
     ]);

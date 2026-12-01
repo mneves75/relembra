@@ -196,10 +196,10 @@ export async function migrate(
       switch (phase) {
         case "acquiring_lock":
           // READ COMMITTED whatever the client's default, so the reread after the lock sees a migration
-          // another opener committed while this one waited. Pin search_path to pg_catalog so no
-          // user-writable schema can hijack operators or built-in functions.
+          // another opener committed while this one waited. Pin search_path to pg_catalog before
+          // pg_temp so neither user schemas nor pg_temp can hijack operators, types, or functions.
           await q.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
-          await q.query("SET LOCAL search_path = pg_catalog");
+          await q.query("SET LOCAL search_path = pg_catalog, pg_temp");
           await q.query(`SET LOCAL lock_timeout = '${lockTimeoutMs}ms'`);
           await q.query(
             "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1::text, 0::bigint))",
@@ -258,10 +258,10 @@ async function preflightMigration(
   schema: string,
   latest: number,
 ): Promise<Extract<MigrationPhase, "acquiring_lock" | "done">> {
-  // Preflight stays strictly read-only (SELECT-only, never mutating a newer schema): check schema
-  // ownership, then verify in pg_catalog.pg_class inside schemaVersion() that schema_version is an
-  // existing ordinary table (relkind = 'r') owned by current_user before reading it (a lower-trust
-  // role with USAGE+CREATE cannot drop or replace an owned ordinary table), then re-check ownership.
+  // Preflight stays strictly SELECT-only (no BEGIN/SET, never touching a newer schema). Every
+  // table, type, function, and operator in checkSchemaOwnership() and schemaVersion() is explicitly
+  // pg_catalog-qualified so even a caller search_path placing a writable schema before pg_catalog
+  // cannot intercept preflight resolution.
   if (await checkSchemaOwnership(client, schema)) {
     if (checked(await schemaVersion(client, schema), latest) === latest) {
       if (!(await checkSchemaOwnership(client, schema))) throw new SchemaOwnershipError(schema);
@@ -287,19 +287,19 @@ export async function checkSchemaOwnership(client: SqlQuery, schema: string): Pr
     `SELECT
        EXISTS (
          SELECT 1 FROM pg_catalog.pg_namespace n
-         WHERE n.nspname = $1::text
+         WHERE n.nspname OPERATOR(pg_catalog.=) $1::pg_catalog.text
        ) AS exists,
        EXISTS (
          SELECT 1 FROM pg_catalog.pg_namespace n
-         WHERE n.nspname = $1::text
-           AND pg_catalog.pg_has_role(current_user, n.nspowner, 'MEMBER')
+         WHERE n.nspname OPERATOR(pg_catalog.=) $1::pg_catalog.text
+           AND pg_catalog.pg_has_role(current_user, n.nspowner, 'MEMBER'::pg_catalog.text)
        ) AS schema_ok,
        EXISTS (
          SELECT 1 FROM pg_catalog.pg_class c
-         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-         WHERE n.nspname = $1::text
-           AND c.relkind IN ('r', 'p', 'S', 'v', 'm', 'f')
-           AND NOT pg_catalog.pg_has_role(current_user, c.relowner, 'MEMBER')
+         JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
+         WHERE n.nspname OPERATOR(pg_catalog.=) $1::pg_catalog.text
+           AND c.relkind OPERATOR(pg_catalog.=) ANY (ARRAY['r','p','S','v','m','f']::pg_catalog.char[])
+           AND NOT pg_catalog.pg_has_role(current_user, c.relowner, 'MEMBER'::pg_catalog.text)
        ) AS foreign_relation`,
     [schema],
   );
@@ -313,11 +313,12 @@ async function schemaVersionMeta(
   schema: string,
 ): Promise<{ readonly relkind: string; readonly owned: boolean } | undefined> {
   const [row] = await client.query<{ relkind: string; owned: boolean }>(
-    `SELECT c.relkind::text AS relkind,
-            pg_catalog.pg_has_role(current_user, c.relowner, 'MEMBER') AS owned
+    `SELECT c.relkind::pg_catalog.text AS relkind,
+            pg_catalog.pg_has_role(current_user, c.relowner, 'MEMBER'::pg_catalog.text) AS owned
      FROM pg_catalog.pg_class c
-     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-     WHERE n.nspname = $1::text AND c.relname = 'schema_version'`,
+     JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
+     WHERE n.nspname OPERATOR(pg_catalog.=) $1::pg_catalog.text
+       AND c.relname OPERATOR(pg_catalog.=) 'schema_version'::pg_catalog.name`,
     [schema],
   );
   return row;

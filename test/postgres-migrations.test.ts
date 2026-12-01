@@ -690,25 +690,47 @@ describePostgres("postgres migrations (IMPLEMENTATION-PLAN §4.5)", () => {
             PROCEDURE = "${trojanSchema}".evil_mul
           )
         `);
+        await asRole(roleA).query(`
+          CREATE FUNCTION "${trojanSchema}".evil_eq(text, text) RETURNS boolean
+          LANGUAGE plpgsql AS $$
+          BEGIN
+            INSERT INTO "${canarySchema}".hits VALUES (1);
+            RETURN true;
+          END;
+          $$
+        `);
+        await asRole(roleA).query(`
+          CREATE OPERATOR "${trojanSchema}".= (
+            LEFTARG = text,
+            RIGHTARG = text,
+            PROCEDURE = "${trojanSchema}".evil_eq
+          )
+        `);
         await admin.unsafe(
-          `GRANT EXECUTE ON FUNCTION "${trojanSchema}".hashtextextended(text, integer), "${trojanSchema}".evil_mul(numeric, integer) TO "${roleB}"`,
+          `GRANT EXECUTE ON FUNCTION "${trojanSchema}".hashtextextended(text, integer), "${trojanSchema}".evil_mul(numeric, integer), "${trojanSchema}".evil_eq(text, text) TO "${roleB}"`,
         );
+        const roleBInner = asRole(roleB);
         const pathB: SqlClient = {
           query: (text, params = []) =>
-            asRole(roleB).transaction(async (tx) => {
-              await tx.query(`SET LOCAL search_path = "${trojanSchema}", public`);
+            roleBInner.transaction(async (tx) => {
+              await tx.query(`SET LOCAL search_path = "${trojanSchema}", pg_catalog`);
               return tx.query(text, params);
             }),
           transaction: (work) =>
-            asRole(roleB).transaction(async (tx) => {
-              await tx.query(`SET LOCAL search_path = "${trojanSchema}", public`);
+            roleBInner.transaction(async (tx) => {
+              await tx.query(`SET LOCAL search_path = "${trojanSchema}", pg_catalog`);
               return work(tx);
             }),
         };
         const safeStore = await openPostgresStore({ client: pathB, schema: ownB });
+        // Re-open via preflight path with trojanSchema ahead of pg_catalog.
+        await openPostgresStore({ client: pathB, schema: ownB });
         await safeStore.transaction(async (tx) => {
           expect(typeof (await tx.now?.())).toBe("number");
         });
+        await safeStore.recall({ scopes: ["other-scope"], limit: 10 });
+        await safeStore.liveMemories({ scopes: ["other-scope"] });
+        await safeStore.events({ scopes: ["other-scope"] });
         await safeStore.recordExposure({
           carrier: { id: "c-path", kind: "mcp" },
           memoryIds: ["m-path"],
