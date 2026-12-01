@@ -10,21 +10,21 @@ const PROGRAM = String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 [void][Reflection.Assembly]::Load('System.Web.Extensions, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35')
-$ser=[Web.Script.Serialization.JavaScriptSerializer]::new()
-$ACS=[Security.AccessControl.AccessControlSections]
-$SI=[Security.Principal.SecurityIdentifier]
-$FA=[IO.FileAttributes]
-$D=[IO.Directory];$F=[IO.File]
+$G_SER=[Web.Script.Serialization.JavaScriptSerializer]::new()
+$G_ACS=[Security.AccessControl.AccessControlSections]
+$G_SI=[Security.Principal.SecurityIdentifier]
+$G_FA=[IO.FileAttributes]
+$G_DIR=[IO.Directory];$G_FILE=[IO.File]
 function F_H(){[hashtable]::new([StringComparer]::Ordinal)}
 function F_S([string]$c){$h=F_H;foreach($k in $c.Split(',')){$h[$k]=$true};$h}
 function F_RM([string]$s,[string]$p){[regex]::IsMatch($s,$p)}
-$AL=F_H;foreach($p in 'AC=15-2-1,AN=5-7,AO=5-32-548,AU=5-11,BA=5-32-544,BG=5-32-546,BO=5-32-551,BU=5-32-545,CG=3-1,CO=3-0,ED=5-9,IU=5-4,LS=5-19,NO=5-32-556,NS=5-20,NU=5-2,OW=3-4,PS=5-10,PU=5-32-547,RC=5-12,RD=5-32-555,RU=5-32-554,SO=5-32-549,SU=5-6,SY=5-18,WD=1-0,WR=5-33'.Split(',')){$k,$v=$p.Split('=');$AL[$k]="S-1-$v"}
-$RT=F_H;foreach($p in 'GA=10000000,GX=20000000,GW=40000000,GR=80000000,RC=20000,SD=10000,WD=40000,WO=80000,FA=1f01ff,FR=120089,FW=120116,FX=1200a0,KA=f003f,KR=20019,KW=20006,KX=20019,CC=1,DC=2,LC=4,SW=8,RP=10,WP=20,DT=40,LO=80,CR=100'.Split(',')){$k,$v=$p.Split('=');$RT[$k]=[int64]([Convert]::ToUInt32($v,16))}
-$FL=F_S 'OI,CI,NP,IO,ID,SA,FA,TP,CR'
-$AT=F_S 'A,XA,OA,ZA'
-$DT=F_S 'D,XD,OD'
-$CT=F_S 'XA,XD,ZA'
-$NRE=[int64]4294967295 -bxor ([int64]0x1200a9 -bor ([int64]1 -shl 31) -bor [int64]0x20000000)
+$G_AL=F_H;foreach($p in 'AC=15-2-1,AN=5-7,AO=5-32-548,AU=5-11,BA=5-32-544,BG=5-32-546,BO=5-32-551,BU=5-32-545,CG=3-1,CO=3-0,ED=5-9,IU=5-4,LS=5-19,NO=5-32-556,NS=5-20,NU=5-2,OW=3-4,PS=5-10,PU=5-32-547,RC=5-12,RD=5-32-555,RU=5-32-554,SO=5-32-549,SU=5-6,SY=5-18,WD=1-0,WR=5-33'.Split(',')){$k,$v=$p.Split('=');$G_AL[$k]="S-1-$v"}
+$G_RT=F_H;foreach($p in 'GA=10000000,GX=20000000,GW=40000000,GR=80000000,RC=20000,SD=10000,WD=40000,WO=80000,FA=1f01ff,FR=120089,FW=120116,FX=1200a0,KA=f003f,KR=20019,KW=20006,KX=20019,CC=1,DC=2,LC=4,SW=8,RP=10,WP=20,DT=40,LO=80,CR=100'.Split(',')){$k,$v=$p.Split('=');$G_RT[$k]=[int64]([Convert]::ToUInt32($v,16))}
+$G_FL=F_S 'OI,CI,NP,IO,ID,SA,FA,TP,CR'
+$G_AT=F_S 'A,XA,OA,ZA'
+$G_DT=F_S 'D,XD,OD'
+$G_CT=F_S 'XA,XD,ZA'
+$G_NRE=[int64]4294967295 -bxor ([int64]0x1200a9 -bor ([int64]1 -shl 31) -bor [int64]0x20000000)
 function F_TR([string]$u){
 $t=F_H;foreach($k in @($u,'S-1-5-18','S-1-5-32-544','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464','S-1-3-0')){$t[$k]=$true}
 if(F_RM $u '\AS-1-5-21-[0-9-]+-500\z'){$t['LA']=$true}
@@ -33,21 +33,21 @@ $t
 function F_PR([string]$r,[string]$x){
 if(F_RM $r '\A0x[0-9a-fA-F]+\z'){$h=$r.Substring(2);if($h.Length -gt 8){$h=$h.Substring($h.Length-8)};return [int64]([Convert]::ToUInt32($h,16))}
 if($r.Length -eq 0 -or ($r.Length%2) -ne 0){throw "unknown access rights: ($x)"}
-$m=[int64]0;for($i=0;$i -lt $r.Length;$i+=2){$l=$r.Substring($i,2);if(-not $RT.ContainsKey($l)){throw "unknown access right $($l): ($x)"};$m=$m -bor $RT[$l]};$m
+$m=[int64]0;for($i=0;$i -lt $r.Length;$i+=2){$l=$r.Substring($i,2);if(-not $G_RT.ContainsKey($l)){throw "unknown access right $($l): ($x)"};$m=$m -bor $G_RT[$l]};$m
 }
 function F_PA([string]$x){
 $f=$x.Split([char]';');$tp,$fl,$r,$og,$ig,$s,$_=@($f)+@('','','','','','')
-$aw=$AT.ContainsKey($tp)
-if(-not $aw -and -not $DT.ContainsKey($tp)){throw "unknown access entry type: ($x)"}
+$aw=$G_AT.ContainsKey($tp)
+if(-not $aw -and -not $G_DT.ContainsKey($tp)){throw "unknown access entry type: ($x)"}
 $c=if($f.Length -gt 6){[string]::Join(';',$f,6,$f.Length-6)}else{''}
-$ok=if($CT.ContainsKey($tp)){($f.Length -eq 6) -or ($c.StartsWith('(') -and $c.EndsWith(')'))}else{$f.Length -eq 6}
+$ok=if($G_CT.ContainsKey($tp)){($f.Length -eq 6) -or ($c.StartsWith('(') -and $c.EndsWith(')'))}else{$f.Length -eq 6}
 if($f.Length -lt 6 -or -not $ok){throw "malformed access entry: ($x)"}
 foreach($g in @($og,$ig)){if($g -cne '' -and -not (F_RM $g '\A[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\z')){throw "malformed GUID in access entry: ($x)"}}
 if(($fl.Length%2) -ne 0){throw "unknown access entry flags: ($x)"}
 $io=$false;$ci=$false
-for($i=0;$i -lt $fl.Length;$i+=2){$fg=$fl.Substring($i,2);if(-not $FL.ContainsKey($fg)){throw "unknown access entry flags: ($x)"};if($fg -ceq 'IO'){$io=$true}elseif($fg -ceq 'CI'){$ci=$true}}
+for($i=0;$i -lt $fl.Length;$i+=2){$fg=$fl.Substring($i,2);if(-not $G_FL.ContainsKey($fg)){throw "unknown access entry flags: ($x)"};if($fg -ceq 'IO'){$io=$true}elseif($fg -ceq 'CI'){$ci=$true}}
 if(-not (F_RM $s '\A(?:S-1-[0-9-]+|[A-Z]{2})\z')){throw "unknown SID in access entry: ($x)"}
-if($AL.ContainsKey($s)){$s=$AL[$s]}
+if($G_AL.ContainsKey($s)){$s=$G_AL[$s]}
 @{aw=$aw;io=$io;ci=$ci;m=F_PR $r $x;s=$s}
 }
 function F_PD([string]$sd){
@@ -80,49 +80,49 @@ if($w -band 0x40000100){F_LA $p $s 'change its attributes or turn it into a repa
 if($w -band 0x40){F_LA $p $s 'rename or delete the folders in it'}
 if(-not $hl){continue}
 if($w -band 0x4){F_LA $p $s 'create the store folder first'}
-if($a.ci -and ($a.m -band $NRE)){F_LA $p $s 'open the new store folder before its ACL is set'}
-if($w -band $NRE){F_LA $p $s 'write to it, and so turn it into a reparse point'}
+if($a.ci -and ($a.m -band $G_NRE)){F_LA $p $s 'open the new store folder before its ACL is set'}
+if($w -band $G_NRE){F_LA $p $s 'write to it, and so turn it into a reparse point'}
 }
 }
 function F_RF([string]$p){
-$a=$F::GetAttributes($p)
-if(($a -band $FA::ReparsePoint) -ne 0){throw "$p is a link or reparse point"}
-if(($a -band $FA::Directory) -eq 0){throw "$p is not a directory"}
-$acl=$D::GetAccessControl($p,($ACS::Owner -bor $ACS::Access))
-$o=$acl.GetOwner($SI)
-@{path=$p;ownerSid=if($null -ne $o){$o.Value}else{''};dacl=$acl.GetSecurityDescriptorSddlForm($ACS::Access)}
+$a=$G_FILE::GetAttributes($p)
+if(($a -band $G_FA::ReparsePoint) -ne 0){throw "$p is a link or reparse point"}
+if(($a -band $G_FA::Directory) -eq 0){throw "$p is not a directory"}
+$acl=$G_DIR::GetAccessControl($p,($G_ACS::Owner -bor $G_ACS::Access))
+$o=$acl.GetOwner($G_SI)
+@{path=$p;ownerSid=if($null -ne $o){$o.Value}else{''};dacl=$acl.GetSecurityDescriptorSddlForm($G_ACS::Access)}
 }
-function F_TE([string]$p){$D::Exists($p) -or $F::Exists($p)}
-function F_AR($a){@($a.GetAccessRules($true,$true,$SI))}
+function F_TE([string]$p){$G_DIR::Exists($p) -or $G_FILE::Exists($p)}
+function F_AR($a){@($a.GetAccessRules($true,$true,$G_SI))}
 function F_CR($acl,[string]$w,[string[]]$ow){
 $rs=F_AR $acl
-if($ow -notcontains $acl.GetOwner($SI).Value -or $rs.Count -ne $qa.Count){throw "$w is not private"}
+if($ow -notcontains $acl.GetOwner($G_SI).Value -or $rs.Count -ne $G_QA.Count){throw "$w is not private"}
 $sn=@{}
 foreach($r in $rs){
 $s=$r.IdentityReference.Value
-if($qa -notcontains $s -or $sn.ContainsKey($s) -or $r.AccessControlType -ne 'Allow' -or [int]$r.FileSystemRights -ne 0x1f01ff){throw "$w has unexpected access rules"}
+if($G_QA -notcontains $s -or $sn.ContainsKey($s) -or $r.AccessControlType -ne 'Allow' -or [int]$r.FileSystemRights -ne 0x1f01ff){throw "$w has unexpected access rules"}
 $sn[$s]=$true
 }
 $rs
 }
 function F_CF([string]$p,[bool]$md){
-$f=F_RF $p;$acl=$D::GetAccessControl($p)
+$f=F_RF $p;$acl=$G_DIR::GetAccessControl($p)
 if(-not $acl.AreAccessRulesProtected){throw "$p was not created private"}
-foreach($r in (F_CR $acl $p @($qo))){
+foreach($r in (F_CR $acl $p @($G_QO))){
 if($r.IsInherited -or [int]$r.InheritanceFlags -ne 3 -or [int]$r.PropagationFlags -ne 0){throw "$p has unexpected access rules"}
 }
 if($md -and -not $f.dacl.StartsWith('D:PAI')){throw "$p did not take the auto-inherit model"}
 }
 function F_CFL([string]$p){
-if(($F::GetAttributes($p) -band ($FA::ReparsePoint -bor $FA::Directory)) -ne 0){throw "$p is not a regular file"}
-[void](F_CR ($F::GetAccessControl($p)) $p $qa)
+if(($G_FILE::GetAttributes($p) -band ($G_FA::ReparsePoint -bor $G_FA::Directory)) -ne 0){throw "$p is not a regular file"}
+[void](F_CR ($G_FILE::GetAccessControl($p)) $p $G_QA)
 }
 function F_CL($lk){
 $acl=$lk.GetAccessControl()
-if($acl.GetOwner($SI).Value -ne $qo){throw 'the store creation lock is owned by another account'}
+if($acl.GetOwner($G_SI).Value -ne $G_QO){throw 'the store creation lock is owned by another account'}
 $rs=F_AR $acl;$msg='the store creation lock grants another account access'
-if($rs.Count -ne $qa.Count){throw $msg}
-foreach($r in $rs){if($qa -notcontains $r.IdentityReference.Value -or $r.AccessControlType -ne 'Allow' -or [int]$r.MutexRights -ne 0x1f0001){throw $msg}}
+if($rs.Count -ne $G_QA.Count){throw $msg}
+foreach($r in $rs){if($G_QA -notcontains $r.IdentityReference.Value -or $r.AccessControlType -ne 'Allow' -or [int]$r.MutexRights -ne 0x1f0001){throw $msg}}
 }
 function F_DS([string]$s){$x=[Security.AccessControl.DirectorySecurity]::new();$x.SetSecurityDescriptorSddlForm($s);$x}
 function F_NP($rq){
@@ -131,8 +131,8 @@ foreach($p in $rq.paths){if(F_TE $p){throw "$p already exists; a new Windows sto
 $cr=@();$fc=$false
 try{
 foreach($p in $rq.paths){
-[void]$D::CreateDirectory($p,(F_DS $rq.sddl));$cr+=$p;F_CF $p $false
-if(-not (F_RF $p).dacl.StartsWith('D:PAI')){$D::SetAccessControl($p,(F_DS $rq.sddl))}
+[void]$G_DIR::CreateDirectory($p,(F_DS $rq.sddl));$cr+=$p;F_CF $p $false
+if(-not (F_RF $p).dacl.StartsWith('D:PAI')){$G_DIR::SetAccessControl($p,(F_DS $rq.sddl))}
 F_CF $p $true
 }
 [void](F_RF ([IO.Path]::GetDirectoryName($rq.paths[0])))
@@ -141,21 +141,21 @@ foreach($sc in $rq.sidecars){if(F_TE $sc){throw "$sc exists without its store; n
 F_CFL $rq.store
 }catch{
 $fl=$_.Exception
-if($fc){try{$F::Delete($rq.store)}catch{}}
-for($i=$cr.Count-1;$i -ge 0;$i--){try{$D::Delete($cr[$i])}catch{}}
+if($fc){try{$G_FILE::Delete($rq.store)}catch{}}
+for($i=$cr.Count-1;$i -ge 0;$i--){try{$G_DIR::Delete($cr[$i])}catch{}}
 throw $fl
 }
 'created'
 }
 try{
-$q=$ser.DeserializeObject([Console]::In.ReadToEnd());$m=$q.mode
+$q=$G_SER.DeserializeObject([Console]::In.ReadToEnd());$m=$q.mode
 if($m -eq 'read'){
-$res=@(foreach($p in $q.paths){F_RF $p});[Console]::Write($ser.Serialize([object[]]$res))
+$res=@(foreach($p in $q.paths){F_RF $p});[Console]::Write($G_SER.Serialize([object[]]$res))
 }elseif($m -eq 'check-chain'){
 $res=@(foreach($it in $q.cases){$tr=F_TR ([string]$it.userSid);$rf=$null;try{$c=$it.chain.Count;for($i=0;$i -lt $c;$i++){F_CC $it.chain[$i] ([bool]$it.chain[$i].holdsStoreFolder) $tr}}catch{$rf=$_.Exception.Message};$rf})
-[Console]::Write($ser.Serialize([object[]]$res))
+[Console]::Write($G_SER.Serialize([object[]]$res))
 }elseif($m -eq 'create' -or $m -eq 'create-checked'){
-$qa=$q.accounts;$qo=$q.ownerSid
+$G_QA=$q.accounts;$G_QO=$q.ownerSid
 if($q.lockName -notmatch '^Global\\relembra-[0-9a-f]{64}$'){throw 'invalid store creation lock name'}
 $ls=[Security.AccessControl.MutexSecurity]::new();$ls.SetSecurityDescriptorSddlForm($q.lockSddl)
 $cn=$false;$lk=[Threading.Mutex]::new($false,$q.lockName,[ref]$cn,$ls);$hd=$false
@@ -169,13 +169,13 @@ F_CFL $q.store;F_CF $q.folder $true;$res='exists'
 if($m -eq 'create'){
 foreach($ex in $q.chain){$ac=F_RF $ex.path;if($ac.ownerSid -ne $ex.ownerSid -or $ac.dacl -cne $ex.dacl){throw 'the store folder ancestry changed during verification'}}
 }else{
-$tr=F_TR $qo;$ec=$q.existing.Count
+$tr=F_TR $G_QO;$ec=$q.existing.Count
 for($i=0;$i -lt $ec;$i++){$ac=F_RF $q.existing[$i];F_CC $ac ($i -eq ($ec-1)) $tr}
 }
 $res=F_NP $q
 }
 }finally{if($hd){$lk.ReleaseMutex()};$lk.Dispose()}
-[Console]::Write($ser.Serialize($res))
+[Console]::Write($G_SER.Serialize($res))
 }else{throw 'unknown security operation'}
 }catch{
 [Console]::Error.WriteLine($_.Exception.Message);exit 1
