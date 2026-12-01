@@ -8,6 +8,7 @@
  * Run with `bun run build:site`; test/site.test.ts fails while a committed file differs from a
  * fresh build.
  */
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
@@ -60,21 +61,62 @@ export async function buildSiteScript(): Promise<string> {
   return `${header}"use strict";${code}`;
 }
 
+/**
+ * Deterministic, runtime-independent CSS minifier so every Bun and Node version emits byte-for-byte
+ * identical `site/assets/site.min.css` (no cross-version bundler serializer drift). Strips comments
+ * and non-significant whitespace while preserving strings, `calc()`/`+`/`-` operators, descendant
+ * pseudo-class spaces (space before `:`), and every CSS value/color verbatim.
+ */
+export function minifyCss(source: string): string {
+  const n = source.length;
+  let out = "";
+  let i = 0;
+  let space = false;
+  const trimPrevSpace = (ch: string) =>
+    ch === "{" || ch === "}" || ch === ";" || ch === "," || ch === ">" || ch === ")";
+  const suppressAfter = (ch: string) =>
+    ch === "{" || ch === "}" || ch === ";" || ch === "," || ch === ":" || ch === ">" || ch === "(";
+  while (i < n) {
+    const ch = source[i] as string;
+    if (ch === "/" && source[i + 1] === "*") {
+      const end = source.indexOf("*/", i + 2);
+      i = end === -1 ? n : end + 2;
+      continue;
+    }
+    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f") {
+      space = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      if (space && out.length > 0 && !suppressAfter(out[out.length - 1] as string)) out += " ";
+      space = false;
+      let j = i + 1;
+      while (j < n && source[j] !== ch) j += source[j] === "\\" ? 2 : 1;
+      out += source.slice(i, Math.min(n, j + 1));
+      i = j + 1;
+      continue;
+    }
+    if (ch === "}" && out.endsWith(";")) out = out.slice(0, -1);
+    if (
+      space &&
+      out.length > 0 &&
+      !trimPrevSpace(ch) &&
+      !suppressAfter(out[out.length - 1] as string)
+    ) {
+      out += " ";
+    }
+    space = false;
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
 export async function buildSiteCss(): Promise<string> {
-  const result = await Bun.build({
-    entrypoints: [`${assets}site.css`],
-    minify: true,
-    external: ["*.woff2"],
-  });
   const header =
     "/* relembra (MIT), minified from site/assets/site.css by scripts/site/build.ts. Do not edit. */\n";
-  // Bun 1.4.4 omits quotes around `format(woff2)` while 1.4.6 keeps `format("woff2")`; normalize
-  // so every Bun version produces identical bytes.
-  const css = (await only(result, "the page stylesheet")).replace(
-    /\bformat\(woff2\)/g,
-    'format("woff2")',
-  );
-  return header + css;
+  return `${header}${minifyCss(readFileSync(`${assets}site.css`, "utf8"))}\n`;
 }
 
 if (import.meta.main) {

@@ -217,7 +217,7 @@ export async function migrate(
             `CREATE TABLE IF NOT EXISTS ${s}.schema_version (version integer PRIMARY KEY, applied_at bigint NOT NULL)`,
           );
           // Another opener may have migrated between the first read and the lock.
-          current = checked(await schemaVersion(q, schema), latest);
+          current = checked(await lockedSchemaVersion(q, schema), latest);
           phase = current < latest ? "applying" : "done";
           break;
         case "applying":
@@ -255,8 +255,10 @@ async function preflightMigration(
   schema: string,
   latest: number,
 ): Promise<Extract<MigrationPhase, "acquiring_lock" | "done">> {
-  // Verify ownership before touching schema_version so a foreign view cannot run before refusal,
-  // and re-verify after the version read in case the schema was replaced concurrently.
+  // Preflight stays strictly read-only (SELECT-only, never mutating a newer schema): check schema
+  // ownership, then verify in pg_catalog.pg_class inside schemaVersion() that schema_version is an
+  // existing ordinary table (relkind = 'r') owned by current_user before reading it (a lower-trust
+  // role with USAGE+CREATE cannot drop or replace an owned ordinary table), then re-check ownership.
   if (await checkSchemaOwnership(client, schema)) {
     if (checked(await schemaVersion(client, schema), latest) === latest) {
       if (!(await checkSchemaOwnership(client, schema))) throw new SchemaOwnershipError(schema);
@@ -268,10 +270,10 @@ async function preflightMigration(
 
 /**
  * Returns whether `schema` exists, throwing `SchemaOwnershipError` if the namespace or any
- * relation in it (table, partitioned table, sequence, view, materialized view) is owned by a role
- * `current_user` is not a member of. Queries only `pg_catalog` in one atomic snapshot so a foreign
- * view inside `schema` can never execute before refusal; a stub client returning no rows returns
- * `false`.
+ * relation in it (table, partitioned table, sequence, view, materialized view, foreign table) is
+ * owned by a role `current_user` is not a member of. Queries only `pg_catalog` in one atomic
+ * snapshot so a foreign view or foreign table inside `schema` can never execute before refusal; a
+ * stub client returning no rows returns `false`.
  */
 export async function checkSchemaOwnership(client: SqlQuery, schema: string): Promise<boolean> {
   const [row] = await client.query<{
@@ -293,7 +295,7 @@ export async function checkSchemaOwnership(client: SqlQuery, schema: string): Pr
          SELECT 1 FROM pg_catalog.pg_class c
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
          WHERE n.nspname = $1::text
-           AND c.relkind IN ('r', 'p', 'S', 'v', 'm')
+           AND c.relkind IN ('r', 'p', 'S', 'v', 'm', 'f')
            AND NOT pg_has_role(current_user, c.relowner, 'MEMBER')
        ) AS foreign_relation`,
     [schema],
@@ -303,13 +305,46 @@ export async function checkSchemaOwnership(client: SqlQuery, schema: string): Pr
   return true;
 }
 
+async function schemaVersionMeta(
+  client: SqlQuery,
+  schema: string,
+): Promise<{ readonly relkind: string; readonly owned: boolean } | undefined> {
+  const [row] = await client.query<{ relkind: string; owned: boolean }>(
+    `SELECT c.relkind::text AS relkind,
+            pg_has_role(current_user, c.relowner, 'MEMBER') AS owned
+     FROM pg_catalog.pg_class c
+     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = $1::text AND c.relname = 'schema_version'`,
+    [schema],
+  );
+  return row;
+}
+
+/**
+ * Reads `schema_version` inside an open transaction after pinning it with `ACCESS SHARE` and
+ * re-verifying that it is an ordinary table (`relkind = 'r'`) owned by `current_user` (or a role
+ * it is a member of).
+ */
+async function lockedSchemaVersion(q: SqlQuery, schema: string): Promise<number> {
+  const before = await schemaVersionMeta(q, schema);
+  if (before === undefined) return 0;
+  if (before.relkind !== "r" || !before.owned) throw new SchemaOwnershipError(schema);
+  await q.query(`LOCK TABLE ${quoted(schema)}.schema_version IN ACCESS SHARE MODE`);
+  const after = await schemaVersionMeta(q, schema);
+  if (after === undefined || after.relkind !== "r" || !after.owned) {
+    throw new SchemaOwnershipError(schema);
+  }
+  const [row] = await q.query<{ version: unknown }>(
+    `SELECT coalesce(max(version), 0) AS version FROM ${quoted(schema)}.schema_version`,
+  );
+  return Number(row?.version ?? 0);
+}
+
 /** The highest applied version of `schema`, 0 when it has no version table. */
 export async function schemaVersion(client: SqlQuery, schema: string): Promise<number> {
-  const [table] = await client.query<{ found: string | null }>(
-    "SELECT to_regclass($1::text)::text AS found",
-    [`${quoted(schema)}.schema_version`],
-  );
-  if (table?.found === null || table?.found === undefined) return 0;
+  const rel = await schemaVersionMeta(client, schema);
+  if (rel === undefined) return 0;
+  if (rel.relkind !== "r" || !rel.owned) throw new SchemaOwnershipError(schema);
   const [row] = await client.query<{ version: unknown }>(
     `SELECT coalesce(max(version), 0) AS version FROM ${quoted(schema)}.schema_version`,
   );
