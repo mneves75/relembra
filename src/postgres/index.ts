@@ -161,7 +161,7 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
       const tx: StoreTransaction = {
         async now() {
           const [row] = await use().query<{ now: unknown }>(
-            "SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now",
+            "SELECT pg_catalog.floor(extract(epoch FROM pg_catalog.clock_timestamp()) * 1000)::bigint AS now",
           );
           return Number(row?.now);
         },
@@ -274,7 +274,7 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
           await handle.query(
             `INSERT INTO ${s}.erasure_pending (seq, carrier_id, carrier_kind)
              SELECT $1::bigint, c.value ->> 'id', c.value ->> 'kind'
-             FROM jsonb_array_elements($2::text::jsonb) AS c(value)`,
+             FROM pg_catalog.jsonb_array_elements($2::text::jsonb) AS c(value)`,
             [work.seq, JSON.stringify(carriers)],
           );
         },
@@ -284,9 +284,10 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
             // Exclusive until this transaction ends: a recorder holds the shared lock from before
             // its insert until its commit, so every recording either committed before this read
             // or commits after this transaction, and then finds the tombstone.
-            await handle.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
-              exposureLock,
-            ]);
+            await handle.query(
+              "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1::text, 0::bigint))",
+              [exposureLock],
+            );
             exposuresLocked = true;
           }
           const rows = await handle.query<{ carrier_id: string; carrier_kind: string }>(
@@ -411,9 +412,9 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
     async recall({ scopes, limit, retracted = [] }) {
       const rows = await client.query<MemoryRow>(
         `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
-         WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+         WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
            AND (status = 'live'
-             OR (status = 'retracted' AND scope IN (SELECT jsonb_array_elements_text($2::text::jsonb))))
+             OR (status = 'retracted' AND scope IN (SELECT pg_catalog.jsonb_array_elements_text($2::text::jsonb))))
          ORDER BY position DESC
          LIMIT $3::bigint`,
         [JSON.stringify(scopes), JSON.stringify(retracted), limit],
@@ -424,7 +425,7 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
     async liveMemories({ scopes }) {
       const rows = await client.query<MemoryRow>(
         `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
-         WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb)) AND status = 'live'`,
+         WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb)) AND status = 'live'`,
         [JSON.stringify(scopes)],
       );
       return rows.map(memoryFromRow);
@@ -440,11 +441,11 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
         if (scored.length === 0) return { ranked: [], summaries: [] };
         const badMatched = await q.query<{ x: number }>(
           `SELECT 1 AS x FROM ${s}.memories
-           WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+           WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
              AND status = 'live'
-             AND id IN (SELECT jsonb_array_elements_text($2::text::jsonb))
-             AND (char_length(id) = 0 OR octet_length(id) > 128
-               OR char_length(scope) = 0 OR octet_length(scope) > 256
+             AND id IN (SELECT pg_catalog.jsonb_array_elements_text($2::text::jsonb))
+             AND (char_length(id) = 0 OR pg_catalog.octet_length(id) > 128
+               OR char_length(scope) = 0 OR pg_catalog.octet_length(scope) > 256
                OR revision_number < 1
                OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)
            LIMIT 1`,
@@ -454,8 +455,8 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
         const topIds = scored.slice(0, maxEntries).map((hit) => hit.memoryId);
         const loaded = await q.query<MemoryRow>(
           `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
-           WHERE id IN (SELECT jsonb_array_elements_text($1::text::jsonb))
-             AND scope IN (SELECT jsonb_array_elements_text($2::text::jsonb))
+           WHERE id IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
+             AND scope IN (SELECT pg_catalog.jsonb_array_elements_text($2::text::jsonb))
              AND status = 'live'`,
           [JSON.stringify(topIds), scopesJson],
         );
@@ -467,7 +468,7 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
         if (scored.length < maxEntries) {
           const summaryRows = await q.query<MemoryRow>(
             `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
-             WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+             WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
                AND status = 'live'
                AND sources IS NOT NULL`,
             [scopesJson],
@@ -476,11 +477,11 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
         }
         const badSummary = await q.query<{ x: number }>(
           `SELECT 1 AS x FROM ${s}.memories
-           WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+           WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
              AND status = 'live'
              AND sources IS NOT NULL
-             AND (char_length(id) = 0 OR octet_length(id) > 128
-               OR char_length(scope) = 0 OR octet_length(scope) > 256
+             AND (char_length(id) = 0 OR pg_catalog.octet_length(id) > 128
+               OR char_length(scope) = 0 OR pg_catalog.octet_length(scope) > 256
                OR revision_number < 1
                OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)
            LIMIT 1`,
@@ -499,10 +500,10 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
       return snapshot(async (q) => {
         const bad = await q.query<{ x: number }>(
           `SELECT 1 AS x FROM ${s}.memories
-           WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+           WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
              AND status = 'live'
-             AND (char_length(id) = 0 OR octet_length(id) > 128
-               OR char_length(scope) = 0 OR octet_length(scope) > 256
+             AND (char_length(id) = 0 OR pg_catalog.octet_length(id) > 128
+               OR char_length(scope) = 0 OR pg_catalog.octet_length(scope) > 256
                OR revision_number < 1
                OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)
            LIMIT 1`,
@@ -511,7 +512,7 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
         if (bad.length > 0) return undefined;
         const top = await q.query<MemoryRow>(
           `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
-           WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb)) AND status = 'live'
+           WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb)) AND status = 'live'
            ORDER BY seq DESC
            FETCH FIRST ($2::bigint) ROWS WITH TIES`,
           [scopesJson, fetchLimit],
@@ -522,7 +523,7 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
         const cutoffSeq = Number(cutoffRow.seq);
         const pinnedOrSummaries = await q.query<MemoryRow>(
           `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
-           WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+           WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
              AND status = 'live'
              AND (sources IS NOT NULL OR pinned = true)`,
           [scopesJson],
@@ -542,8 +543,8 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
         if (missingSources.size > 0) {
           const sourceRows = await q.query<MemoryRow>(
             `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
-             WHERE id IN (SELECT jsonb_array_elements_text($1::text::jsonb))
-               AND scope IN (SELECT jsonb_array_elements_text($2::text::jsonb))
+             WHERE id IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
+               AND scope IN (SELECT pg_catalog.jsonb_array_elements_text($2::text::jsonb))
                AND status = 'live'`,
             [JSON.stringify([...missingSources]), scopesJson],
           );
@@ -564,8 +565,8 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
         const picked = choose(await readIndex(q, s, unique, terms));
         const loaded = await q.query<MemoryRow>(
           `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
-           WHERE id IN (SELECT jsonb_array_elements_text($1::text::jsonb))
-             AND scope IN (SELECT jsonb_array_elements_text($2::text::jsonb))
+           WHERE id IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
+             AND scope IN (SELECT pg_catalog.jsonb_array_elements_text($2::text::jsonb))
              AND status = 'live'`,
           [JSON.stringify(picked), JSON.stringify(unique)],
         );
@@ -652,20 +653,21 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
           const redacted = await client.transaction(async (q) => {
             await q.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
             await q.query(`SET LOCAL lock_timeout = '${lockTimeoutMs}ms'`);
-            await q.query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1::text, 0))", [
-              exposureLock,
-            ]);
+            await q.query(
+              "SELECT pg_catalog.pg_advisory_xact_lock_shared(pg_catalog.hashtextextended($1::text, 0::bigint))",
+              [exposureLock],
+            );
             await q.query(
               `INSERT INTO ${s}.exposures (carrier_id, memory_id, carrier_kind, first_seen)
                SELECT $1::text, value, $2::text, $3::bigint
-               FROM jsonb_array_elements_text($4::text::jsonb) AS value
+               FROM pg_catalog.jsonb_array_elements_text($4::text::jsonb) AS value
                ON CONFLICT (carrier_id, memory_id) DO NOTHING`,
               [carrier.id, carrier.kind, at, ids],
             );
             // A new statement, so it reads every redaction committed before this lock was granted.
             return q.query<{ id: string }>(
               `SELECT id FROM ${s}.tombstones
-               WHERE id IN (SELECT jsonb_array_elements_text($1::text::jsonb))`,
+               WHERE id IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))`,
               [ids],
             );
           });
@@ -683,7 +685,7 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
     async events({ scopes }) {
       const rows = await client.query<{ seq: unknown; body: string }>(
         `SELECT seq, body FROM ${s}.events
-         WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+         WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
          ORDER BY seq`,
         [JSON.stringify(scopes)],
       );

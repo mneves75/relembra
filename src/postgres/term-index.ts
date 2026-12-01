@@ -42,7 +42,7 @@ export async function indexMemory(
      )
      INSERT INTO ${s}.term_postings (scope, form, term, position, count_all, count_kept)
      SELECT $3::text, (p->>0)::smallint, p->>1, $1::bigint, (p->>2)::integer, (p->>3)::integer
-     FROM jsonb_array_elements($7::text::jsonb) AS p`,
+     FROM pg_catalog.jsonb_array_elements($7::text::jsonb) AS p`,
     [
       position,
       memory.id,
@@ -89,16 +89,16 @@ export async function readIndex(
     `SELECT coalesce(sum(memories), 0) AS memories,
             coalesce(sum(length_all), 0) AS length_all,
             coalesce(sum(length_kept), 0) AS length_kept
-     FROM ${s}.term_scopes WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb))`,
+     FROM ${s}.term_scopes WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))`,
     [JSON.stringify(scopes)],
   );
   const rows = await q.query<PostingRow>(
     `SELECT p.form, p.term, p.position, p.count_all, p.count_kept,
             d.memory_id, d.seq, d.length_all, d.length_kept
      FROM ${s}.term_postings AS p JOIN ${s}.term_docs AS d ON d.position = p.position
-     WHERE p.scope IN (SELECT jsonb_array_elements_text($1::text::jsonb))
-       AND ((p.form = ${EXACT} AND p.term IN (SELECT jsonb_array_elements_text($2::text::jsonb)))
-         OR (p.form = ${STEM} AND p.term IN (SELECT jsonb_array_elements_text($3::text::jsonb))))`,
+     WHERE p.scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
+       AND ((p.form = ${EXACT} AND p.term IN (SELECT pg_catalog.jsonb_array_elements_text($2::text::jsonb)))
+         OR (p.form = ${STEM} AND p.term IN (SELECT pg_catalog.jsonb_array_elements_text($3::text::jsonb))))`,
     [
       JSON.stringify(scopes),
       JSON.stringify(terms.map((t) => t.exact)),

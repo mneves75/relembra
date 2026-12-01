@@ -72,6 +72,10 @@ export function minifyCss(source: string): string {
   let out = "";
   let i = 0;
   let space = false;
+  const isHex = (ch: string) =>
+    (ch >= "0" && ch <= "9") || (ch >= "a" && ch <= "f") || (ch >= "A" && ch <= "F");
+  const isWs = (ch: string) =>
+    ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f";
   const trimPrevSpace = (ch: string) =>
     ch === "{" || ch === "}" || ch === ";" || ch === "," || ch === ">" || ch === ")";
   const suppressAfter = (ch: string) =>
@@ -81,11 +85,34 @@ export function minifyCss(source: string): string {
     if (ch === "/" && source[i + 1] === "*") {
       const end = source.indexOf("*/", i + 2);
       i = end === -1 ? n : end + 2;
+      // Treat comments as token separators so adjacent identifiers never merge.
+      space = true;
       continue;
     }
-    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f") {
+    if (isWs(ch)) {
       space = true;
       i += 1;
+      continue;
+    }
+    if (ch === "\\") {
+      if (space && out.length > 0 && !suppressAfter(out[out.length - 1] as string)) out += " ";
+      space = false;
+      // Consume CSS escape verbatim: backslash + 1-6 hex digits + optional single terminator ws,
+      // or backslash + one character, so escape-terminating whitespace is never collapsed.
+      let j = i + 1;
+      let hexCount = 0;
+      while (j < n && hexCount < 6 && isHex(source[j] as string)) {
+        j += 1;
+        hexCount += 1;
+      }
+      if (hexCount > 0) {
+        if (j < n && source[j] === "\r" && source[j + 1] === "\n") j += 2;
+        else if (j < n && isWs(source[j] as string)) j += 1;
+      } else if (j < n) {
+        j += 1;
+      }
+      out += source.slice(i, j);
+      i = j;
       continue;
     }
     if (ch === '"' || ch === "'") {

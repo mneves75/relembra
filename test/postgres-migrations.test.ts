@@ -657,6 +657,52 @@ describePostgres("postgres migrations (IMPLEMENTATION-PLAN §4.5)", () => {
       }[];
       expect(canaryHits[0]?.c).toBe(0);
 
+      // Variant 6 (PG-PATH-01): roleA defines an exact-match hashtextextended(text, integer) in a
+      // schema on roleB's search_path. Because all built-in calls are qualified with pg_catalog and
+      // pass 0::bigint, opening and recording exposures never invoke roleA's overload.
+      const trojanSchema = freshSchema("squat_path");
+      try {
+        await admin.unsafe(`CREATE SCHEMA "${trojanSchema}"`);
+        await admin.unsafe(`GRANT USAGE, CREATE ON SCHEMA "${trojanSchema}" TO "${roleA}"`);
+        await admin.unsafe(`GRANT USAGE ON SCHEMA "${trojanSchema}" TO "${roleB}"`);
+        await asRole(roleA).query(`
+          CREATE FUNCTION "${trojanSchema}".hashtextextended(text, integer) RETURNS bigint
+          LANGUAGE plpgsql AS $$
+          BEGIN
+            INSERT INTO "${canarySchema}".hits VALUES (1);
+            RETURN 42;
+          END;
+          $$
+        `);
+        await admin.unsafe(
+          `GRANT EXECUTE ON FUNCTION "${trojanSchema}".hashtextextended(text, integer) TO "${roleB}"`,
+        );
+        const pathB: SqlClient = {
+          query: (text, params = []) =>
+            asRole(roleB).transaction(async (tx) => {
+              await tx.query(`SET LOCAL search_path = "${trojanSchema}", public`);
+              return tx.query(text, params);
+            }),
+          transaction: (work) =>
+            asRole(roleB).transaction(async (tx) => {
+              await tx.query(`SET LOCAL search_path = "${trojanSchema}", public`);
+              return work(tx);
+            }),
+        };
+        const safeStore = await openPostgresStore({ client: pathB, schema: ownB });
+        await safeStore.recordExposure({
+          carrier: { id: "c-path", kind: "mcp" },
+          memoryIds: ["m-path"],
+          at: 1000,
+        });
+        const pathHits = (await admin.unsafe(
+          `SELECT count(*)::int AS c FROM "${canarySchema}".hits`,
+        )) as { c: number }[];
+        expect(pathHits[0]?.c).toBe(0);
+      } finally {
+        await dropSchema(admin, trojanSchema);
+      }
+
       // Positive control 1: roleB opens its own schema cleanly.
       await openPostgresStore({ client: asRole(roleB), schema: ownB });
       expect(await schemaVersion(bunClient(admin), ownB)).toBe(LATEST);

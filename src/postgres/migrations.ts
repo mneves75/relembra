@@ -160,7 +160,7 @@ export const MIGRATIONS: readonly Migration[] = [
       )`,
       `INSERT INTO ${s}.erasure_pending (seq, carrier_id, carrier_kind)
         SELECT o.seq, c.value ->> 'id', c.value ->> 'kind'
-        FROM ${s}.erasure_outbox AS o, jsonb_array_elements(o.carriers::jsonb) AS c(value)`,
+        FROM ${s}.erasure_outbox AS o, pg_catalog.jsonb_array_elements(o.carriers::jsonb) AS c(value)`,
     ],
   },
 ];
@@ -199,9 +199,10 @@ export async function migrate(
           // another opener committed while this one waited.
           await q.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
           await q.query(`SET LOCAL lock_timeout = '${lockTimeoutMs}ms'`);
-          await q.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
-            `relembra migrate ${schema}`,
-          ]);
+          await q.query(
+            "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1::text, 0::bigint))",
+            [`relembra migrate ${schema}`],
+          );
           phase = "preparing_schema";
           break;
         case "preparing_schema":
@@ -244,7 +245,7 @@ async function applyPendingMigrations(
     for (const statement of migration.statements(s)) await q.query(statement);
     await q.query(
       `INSERT INTO ${s}.schema_version (version, applied_at)
-       VALUES ($1::integer, floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint)`,
+       VALUES ($1::integer, pg_catalog.floor(extract(epoch FROM pg_catalog.clock_timestamp()) * 1000)::bigint)`,
       [migration.version],
     );
   }
@@ -289,14 +290,14 @@ export async function checkSchemaOwnership(client: SqlQuery, schema: string): Pr
        EXISTS (
          SELECT 1 FROM pg_catalog.pg_namespace n
          WHERE n.nspname = $1::text
-           AND pg_has_role(current_user, n.nspowner, 'MEMBER')
+           AND pg_catalog.pg_has_role(current_user, n.nspowner, 'MEMBER')
        ) AS schema_ok,
        EXISTS (
          SELECT 1 FROM pg_catalog.pg_class c
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
          WHERE n.nspname = $1::text
            AND c.relkind IN ('r', 'p', 'S', 'v', 'm', 'f')
-           AND NOT pg_has_role(current_user, c.relowner, 'MEMBER')
+           AND NOT pg_catalog.pg_has_role(current_user, c.relowner, 'MEMBER')
        ) AS foreign_relation`,
     [schema],
   );
@@ -311,7 +312,7 @@ async function schemaVersionMeta(
 ): Promise<{ readonly relkind: string; readonly owned: boolean } | undefined> {
   const [row] = await client.query<{ relkind: string; owned: boolean }>(
     `SELECT c.relkind::text AS relkind,
-            pg_has_role(current_user, c.relowner, 'MEMBER') AS owned
+            pg_catalog.pg_has_role(current_user, c.relowner, 'MEMBER') AS owned
      FROM pg_catalog.pg_class c
      JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
      WHERE n.nspname = $1::text AND c.relname = 'schema_version'`,

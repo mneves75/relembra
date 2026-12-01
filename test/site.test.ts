@@ -20,7 +20,12 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { runInNewContext } from "node:vm";
-import { buildSiteBundle, buildSiteCss, buildSiteScript } from "../scripts/site/build.js";
+import {
+  buildSiteBundle,
+  buildSiteCss,
+  buildSiteScript,
+  minifyCss,
+} from "../scripts/site/build.js";
 import { createHash as siteCreateHash } from "../scripts/site/crypto.js";
 import { isDeepStrictEqual as siteDeepEqual } from "../scripts/site/util.js";
 
@@ -139,6 +144,9 @@ describe("site: the browser bundle", () => {
     // the page loads the minified stylesheet, never the source beside it
     expect(html).toContain('<link rel="stylesheet" href="assets/site.min.css">');
     expect(html).not.toContain('href="assets/site.css"');
+    // CSS escape terminators and comment token boundaries stay intact (SITE-BUILD-01).
+    expect(minifyCss(".\\31  span { color: red; }")).toBe(".\\31  span{color:red}");
+    expect(minifyCss("body { font-family: foo/*c*/bar; }")).toBe("body{font-family:foo bar}");
   });
 
   test("runs the library with browser globals only", async () => {

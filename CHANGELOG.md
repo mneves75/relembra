@@ -24,11 +24,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Security
 
-- Postgres store open (`PG-OWNER-01`): included foreign tables (`relkind = 'f'`) in
-  `checkSchemaOwnership`, ran preflight inside a transaction that pins `schema_version` with
-  `ACCESS SHARE` and verifies `relkind = 'r'` and role ownership before any `SELECT`, preventing a
-  lower-trust role with `USAGE + CREATE` from executing a view or foreign table under the opener's
-  privileges.
+- Postgres store open & queries (`PG-OWNER-01`, `PG-PATH-01`): included foreign tables
+  (`relkind = 'f'`) in `checkSchemaOwnership`, verified `schema_version` is an owned ordinary table
+  (`relkind = 'r'`) in `pg_catalog.pg_class` before any `SELECT` (and pinned with `ACCESS SHARE`
+  inside the migration transaction), and qualified built-in Postgres functions with `pg_catalog.`
+  plus explicit `0::bigint` on `hashtextextended` so a lower-trust role on `search_path` cannot
+  intercept calls via an exact-match overload.
 - Pages checks the gated commit SHA before building (`PAGE-GATE-01`), so a concurrent merge cannot
   change which commit the dispatch publishes.
 - Updated transitive devDependency `cross-spawn` (`@modelcontextprotocol/client`) from `7.0.6` to
