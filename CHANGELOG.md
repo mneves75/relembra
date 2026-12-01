@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Security
+
+- Pages checks the gated commit SHA before building, so a concurrent merge cannot change which
+  commit the dispatch publishes.
+
 ### Documentation
 
 - The README, `docs/ARCHITECTURE.md`, the landing page and the `relembra/pi-durable` header
