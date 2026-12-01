@@ -165,6 +165,9 @@ export const MIGRATIONS: readonly Migration[] = [
   },
 ];
 
+/** Explicit phases of `migrate()`, matching docs/specs/formal/PostgresMigration.tla. */
+type MigrationPhase = "preflight" | "acquiring_lock" | "preparing_schema" | "applying" | "done";
+
 /**
  * Brings `schema` up to the last migration (IMPLEMENTATION-PLAN §4.5). A schema newer than
  * `migrations` is refused before anything is written. Otherwise one transaction takes migration
@@ -183,51 +186,84 @@ export async function migrate(
     if (migration.version !== index + 1) throw new Error("migration versions must be 1, 2, 3, …");
   });
   const latest = migrations.length;
+  if ((await preflightMigration(client, schema, latest)) === "done") return;
+
+  const s = quoted(schema);
+  await client.transaction(async (q) => {
+    let phase: Exclude<MigrationPhase, "preflight"> = "acquiring_lock";
+    let current = 0;
+    while (phase !== "done") {
+      switch (phase) {
+        case "acquiring_lock":
+          // READ COMMITTED whatever the client's default, so the reread after the lock sees a migration
+          // another opener committed while this one waited.
+          await q.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+          await q.query(`SET LOCAL lock_timeout = '${lockTimeoutMs}ms'`);
+          await q.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
+            `relembra migrate ${schema}`,
+          ]);
+          phase = "preparing_schema";
+          break;
+        case "preparing_schema":
+          // Taking an advisory lock does not make the backend read catalog invalidations, so a pooled
+          // connection that had already looked the schema up still holds it as absent, and its CREATE
+          // SCHEMA IF NOT EXISTS collides with the one it waited for (23505). A relation lock does read them.
+          await q.query("LOCK TABLE pg_catalog.pg_namespace IN ACCESS SHARE MODE");
+          await q.query(`CREATE SCHEMA IF NOT EXISTS ${s}`);
+          // Re-check inside the migration lock before creating or altering any table: another role may
+          // have pre-created the schema (with USAGE+CREATE) or populated tables in it.
+          await checkSchemaOwnership(q, schema);
+          await q.query(
+            `CREATE TABLE IF NOT EXISTS ${s}.schema_version (version integer PRIMARY KEY, applied_at bigint NOT NULL)`,
+          );
+          // Another opener may have migrated between the first read and the lock.
+          current = checked(await schemaVersion(q, schema), latest);
+          phase = current < latest ? "applying" : "done";
+          break;
+        case "applying":
+          await applyPendingMigrations(q, s, current, migrations);
+          phase = "done";
+          break;
+      }
+    }
+  });
+}
+
+async function applyPendingMigrations(
+  q: SqlQuery,
+  s: string,
+  current: number,
+  migrations: readonly Migration[],
+): Promise<void> {
+  // Serialize upgrade backfills (such as v2->v3 erasure_pending) against any in-flight store
+  // transaction; rolling upgrades from already-open older handles remain out of scope.
+  if (current >= 1) {
+    await q.query(`SELECT id FROM ${s}.store_lock WHERE id = 1 FOR UPDATE`);
+  }
+  for (const migration of migrations.slice(current)) {
+    for (const statement of migration.statements(s)) await q.query(statement);
+    await q.query(
+      `INSERT INTO ${s}.schema_version (version, applied_at)
+       VALUES ($1::integer, floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint)`,
+      [migration.version],
+    );
+  }
+}
+
+async function preflightMigration(
+  client: SqlClient,
+  schema: string,
+  latest: number,
+): Promise<Extract<MigrationPhase, "acquiring_lock" | "done">> {
   // Verify ownership before touching schema_version so a foreign view cannot run before refusal,
   // and re-verify after the version read in case the schema was replaced concurrently.
   if (await checkSchemaOwnership(client, schema)) {
     if (checked(await schemaVersion(client, schema), latest) === latest) {
       if (!(await checkSchemaOwnership(client, schema))) throw new SchemaOwnershipError(schema);
-      return;
+      return "done";
     }
   }
-
-  const s = quoted(schema);
-  await client.transaction(async (q) => {
-    // READ COMMITTED whatever the client's default, so the reread after the lock sees a migration
-    // another opener committed while this one waited.
-    await q.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
-    await q.query(`SET LOCAL lock_timeout = '${lockTimeoutMs}ms'`);
-    await q.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
-      `relembra migrate ${schema}`,
-    ]);
-    // Taking an advisory lock does not make the backend read catalog invalidations, so a pooled
-    // connection that had already looked the schema up still holds it as absent, and its CREATE
-    // SCHEMA IF NOT EXISTS collides with the one it waited for (23505). A relation lock does read them.
-    await q.query("LOCK TABLE pg_catalog.pg_namespace IN ACCESS SHARE MODE");
-    await q.query(`CREATE SCHEMA IF NOT EXISTS ${s}`);
-    // Re-check inside the migration lock before creating or altering any table: another role may
-    // have pre-created the schema (with USAGE+CREATE) or populated tables in it.
-    await checkSchemaOwnership(q, schema);
-    await q.query(
-      `CREATE TABLE IF NOT EXISTS ${s}.schema_version (version integer PRIMARY KEY, applied_at bigint NOT NULL)`,
-    );
-    // Another opener may have migrated between the first read and the lock.
-    const current = checked(await schemaVersion(q, schema), latest);
-    // Serialize upgrade backfills (such as v2->v3 erasure_pending) against any in-flight store
-    // transaction; rolling upgrades from already-open older handles remain out of scope.
-    if (current >= 1 && current < latest) {
-      await q.query(`SELECT id FROM ${s}.store_lock WHERE id = 1 FOR UPDATE`);
-    }
-    for (const migration of migrations.slice(current)) {
-      for (const statement of migration.statements(s)) await q.query(statement);
-      await q.query(
-        `INSERT INTO ${s}.schema_version (version, applied_at)
-         VALUES ($1::integer, floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint)`,
-        [migration.version],
-      );
-    }
-  });
+  return "acquiring_lock";
 }
 
 /**

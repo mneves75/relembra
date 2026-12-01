@@ -135,8 +135,12 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
 
   // One handle runs one thing at a time: a transaction's work can await, and anything else on
   // this connection meanwhile would join its transaction or read its uncommitted writes.
+  type HandleState = "open" | "closing" | "closed";
+  type ScrubPhase = "reading_mark" | "truncating" | "clearing_mark" | "retruncating" | "checked";
+  type ScrubRow = { redacted: number; scrubbed: number };
+
   let queue: Promise<unknown> = Promise.resolve();
-  let closed = false;
+  let handleState: HandleState = "open";
   let closing: Promise<void> | undefined;
   // A committed redaction's old page images may still sit in the WAL. The wal_scrub row counts
   // redactions (`redacted`, raised by each redaction's own transaction) and the count the WAL was
@@ -146,7 +150,6 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
   // succeeds. A scrubber reads `redacted` before truncating and raises `scrubbed` only to that
   // value, so a redaction committed after its truncation stays pending. Then it truncates once
   // more, so the row's own update leaves no frame behind either.
-  type ScrubRow = { redacted: number; scrubbed: number };
   const scrubRow = async () =>
     (await withBusyRetry(busyTimeoutMs, () => selectScrub.get())) as ScrubRow;
   const pendingIn = (row: ScrubRow | undefined) => row !== undefined && row.redacted > row.scrubbed;
@@ -155,13 +158,33 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
   const maybeMarked = () => marked().catch(() => true);
   /** Truncates the WAL and records it; resolves whether a scrub is still pending. Never rejects. */
   const scrubWal = async (): Promise<boolean> => {
-    const before = await scrubRow().catch(() => undefined);
-    if ((await truncateWal(checkpoint, busyTimeoutMs)) && before !== undefined) {
-      try {
-        await withBusyRetry(busyTimeoutMs, () => clearScrub.run(before.redacted));
-        await truncateWal(checkpoint, busyTimeoutMs);
-      } catch {
-        // `scrubbed` stays behind, and the next commit, close or open truncates again: harmless.
+    let phase: ScrubPhase = "reading_mark";
+    let before: ScrubRow | undefined;
+    while (phase !== "checked") {
+      switch (phase) {
+        case "reading_mark":
+          before = await scrubRow().catch(() => undefined);
+          phase = "truncating";
+          break;
+        case "truncating":
+          phase =
+            (await truncateWal(checkpoint, busyTimeoutMs)) && before !== undefined
+              ? "clearing_mark"
+              : "checked";
+          break;
+        case "clearing_mark":
+          try {
+            await withBusyRetry(busyTimeoutMs, () => clearScrub.run((before as ScrubRow).redacted));
+            phase = "retruncating";
+          } catch {
+            // `scrubbed` stays behind, and the next commit, close or open truncates again: harmless.
+            phase = "checked";
+          }
+          break;
+        case "retruncating":
+          await truncateWal(checkpoint, busyTimeoutMs);
+          phase = "checked";
+          break;
       }
     }
     return maybeMarked();
@@ -171,10 +194,25 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
     .then((pending) => (pending ? scrubWal() : undefined))
     .catch(() => undefined);
   const enqueue = <T>(run: () => Promise<T>): Promise<T> => {
-    if (closed) return Promise.reject(new Error("the store is closed"));
+    if (handleState !== "open") return Promise.reject(new Error("the store is closed"));
     const next = queue.then(run);
     queue = next.catch(() => undefined);
     return next;
+  };
+  const beginClose = (): Promise<void> => {
+    if (handleState !== "open") return closing as Promise<void>;
+    handleState = "closing";
+    closing = (async () => {
+      try {
+        await queue;
+        const pending = (await maybeMarked()) && (await scrubWal());
+        db.close();
+        if (pending) throw new WalScrubError(options.path);
+      } finally {
+        handleState = "closed";
+      }
+    })();
+    return closing;
   };
 
   return {
@@ -442,15 +480,7 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
     },
 
     close() {
-      if (closing !== undefined) return closing;
-      closed = true;
-      closing = (async () => {
-        await queue;
-        const pending = (await maybeMarked()) && (await scrubWal());
-        db.close();
-        if (pending) throw new WalScrubError(options.path);
-      })();
-      return closing;
+      return beginClose();
     },
 
     walScrubPending() {

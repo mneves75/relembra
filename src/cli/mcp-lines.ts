@@ -23,13 +23,15 @@ export type Frame =
 const NEWLINE = 0x0a;
 const CR = 0x0d;
 
+export type SplitterState = "accumulating" | "discarding";
+
 export class LineSplitter {
   readonly #maxBytes: number;
   readonly #decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   #parts: Uint8Array[] = [];
   #size = 0;
-  /** Inside a line past the cap: drop bytes up to its newline. */
-  #discarding = false;
+  /** Inside a normal line or discarding bytes up to the next newline once past the cap. */
+  #state: SplitterState = "accumulating";
 
   constructor(maxBytes: number = MAX_MESSAGE_BYTES) {
     this.#maxBytes = maxBytes;
@@ -42,22 +44,9 @@ export class LineSplitter {
     while (start < chunk.length) {
       const end = chunk.indexOf(NEWLINE, start);
       const piece = chunk.subarray(start, end < 0 ? chunk.length : end);
-      if (!this.#discarding) {
-        this.#size += piece.length;
-        if (this.#size > this.#maxBytes) {
-          this.#discarding = true;
-          this.#parts = [];
-          this.#size = 0;
-        } else if (piece.length > 0) {
-          // Copied: the caller may reuse the chunk's buffer.
-          this.#parts.push(piece.slice());
-        }
-      }
+      this.#appendPiece(piece);
       if (end < 0) break;
-      frames.push(this.#discarding ? { kind: "oversized" } : this.#line());
-      this.#discarding = false;
-      this.#parts = [];
-      this.#size = 0;
+      frames.push(this.#completeLine());
       start = end + 1;
     }
     return frames;
@@ -69,11 +58,45 @@ export class LineSplitter {
    * the log. A line being discarded for its size counts as nothing held.
    */
   end(): { partialBytes: number } {
-    const partialBytes = this.#discarding ? 0 : this.#size;
+    const partialBytes = this.#state === "discarding" ? 0 : this.#size;
+    this.#reset();
+    return { partialBytes };
+  }
+
+  #appendPiece(piece: Uint8Array): void {
+    switch (this.#state) {
+      case "discarding":
+        return;
+      case "accumulating":
+        this.#size += piece.length;
+        if (this.#size > this.#maxBytes) {
+          this.#enterDiscarding();
+          return;
+        }
+        if (piece.length > 0) {
+          // Copied: the caller may reuse the chunk's buffer.
+          this.#parts.push(piece.slice());
+        }
+        return;
+    }
+  }
+
+  #enterDiscarding(): void {
+    this.#state = "discarding";
     this.#parts = [];
     this.#size = 0;
-    this.#discarding = false;
-    return { partialBytes };
+  }
+
+  #reset(): void {
+    this.#state = "accumulating";
+    this.#parts = [];
+    this.#size = 0;
+  }
+
+  #completeLine(): Frame {
+    const frame: Frame = this.#state === "discarding" ? { kind: "oversized" } : this.#line();
+    this.#reset();
+    return frame;
   }
 
   #line(): Frame {
