@@ -142,6 +142,12 @@ export interface StoreLiveQuery {
   readonly scopes: readonly Scope[];
 }
 
+/** What wakeCandidates reads: enough live memories to cover `maxEntries` rendered entries. */
+export interface StoreWakeQuery {
+  readonly scopes: readonly Scope[];
+  readonly maxEntries: number;
+}
+
 /**
  * How often a term occurs in one memory's tokens: counting every token (`all`), and counting
  * only the tokens that are not stop words (`kept`). The ranker uses `kept`, or `all` for a query
@@ -285,6 +291,13 @@ export interface Store {
    * the read itself. Optional: stores that omit it fall back to `liveMemories`.
    */
   liveSummaries?(query: StoreLiveQuery): Promise<readonly Memory[]>;
+  /**
+   * Returns a superset of the first `query.maxEntries` memories in `wakeOrder` over
+   * `query.scopes` (all pinned memories, all live summaries and their live sources, and the newest
+   * memories), or `undefined` when metadata validation fails or the candidate window cannot bound
+   * the budget without reading everything (so the caller falls back to `liveMemories`).
+   */
+  wakeCandidates?(query: StoreWakeQuery): Promise<readonly Memory[] | undefined>;
   /**
    * Find's read, from one consistent snapshot: the term index over the live memories in
    * `query.scopes` for `query.terms` (TermIndexRead), handed to `query.choose`, then the memories

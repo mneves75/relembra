@@ -81,6 +81,7 @@ export type {
   StoreLiveQuery,
   StoreRecallQuery,
   StoreTransaction,
+  StoreWakeQuery,
   TermCounts,
   TermIndexRead,
   TermPosting,

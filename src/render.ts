@@ -221,6 +221,33 @@ export function indexEntry(memory: Memory): Entry {
 
 /** The fewest UTF-8 bytes a rendered `<memory ...></memory>` entry plus its newline can take. */
 export const MIN_MEMORY_LINE_BYTES = 87;
+/** The fewest UTF-8 bytes a rendered `<index .../>` entry plus its newline can take. */
+export const MIN_INDEX_LINE_BYTES = 16;
+
+/**
+ * Whether `candidates` holds at least `maxEntries` memories guaranteed to sit ahead of every
+ * unpinned memory with `seq < cutoffSeq`: all pinned trusted memories plus all uncovered trusted
+ * non-summary memories with `seq >= cutoffSeq`.
+ */
+export function hasSufficientWakeCandidates(
+  candidates: readonly Memory[],
+  maxEntries: number,
+  cutoffSeq: number,
+): boolean {
+  const covered = coveredIds(candidates);
+  let count = 0;
+  for (const memory of candidates) {
+    if (trustOf(memory) === "untrusted") continue;
+    if (
+      memory.pinned ||
+      (memory.seq >= cutoffSeq && !isSummary(memory) && !covered.has(memory.id))
+    ) {
+      count += 1;
+      if (count >= maxEntries) return true;
+    }
+  }
+  return false;
+}
 
 export function frameBytes(kind: RenderingKind): number {
   return utf8Bytes(frame(kind, []));

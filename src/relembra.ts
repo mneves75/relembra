@@ -70,6 +70,7 @@ import {
   isSummary,
   MAX_ID_BYTES,
   MAX_SCOPE_BYTES,
+  MIN_INDEX_LINE_BYTES,
   MIN_MEMORY_LINE_BYTES,
   newestFirst,
   type Rendering,
@@ -962,7 +963,13 @@ export function createRelembra<Context>(options: RelembraOptions<Context>): Rele
       const budgetBytes = checkBudget(input.budgetBytes ?? DEFAULT_BUDGET_BYTES);
       const scopes = scope === undefined ? principal.readable : [scope];
       return exposed(carrier, async () => {
-        const ordered = wakeOrder(await store.liveMemories({ scopes }));
+        const maxEntries =
+          Math.floor(Math.max(0, budgetBytes - frameBytes("wake")) / MIN_INDEX_LINE_BYTES) + 1;
+        const candidates =
+          store.wakeCandidates !== undefined
+            ? await store.wakeCandidates({ scopes, maxEntries })
+            : undefined;
+        const ordered = wakeOrder(candidates ?? (await store.liveMemories({ scopes })));
         const entries = wakeEntries(ordered, budgetBytes);
         return fitRendering("wake", entries, budgetBytes, egress, principal);
       });

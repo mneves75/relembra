@@ -17,6 +17,7 @@ import type {
   Store,
   StoreTransaction,
 } from "../ports.js";
+import { hasSufficientWakeCandidates } from "../render.js";
 import { type SqlClient, type SqlQuery, sqlState } from "./client.js";
 import { MIGRATIONS, migrate, quoted } from "./migrations.js";
 import { derivedQuery } from "./queries.js";
@@ -438,6 +439,73 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
         [JSON.stringify(scopes)],
       );
       return rows.map(memoryFromRow);
+    },
+
+    async wakeCandidates({ scopes, maxEntries }) {
+      const unique = scopes.length <= 1 ? scopes : [...new Set(scopes)];
+      if (unique.length === 0) return [];
+      const scopesJson = JSON.stringify(unique);
+      const fetchLimit = maxEntries + 32;
+      return snapshot(async (q) => {
+        const bad = await q.query<{ x: number }>(
+          `SELECT 1 AS x FROM ${s}.memories
+           WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+             AND status = 'live'
+             AND (char_length(id) = 0 OR octet_length(id) > 128
+               OR char_length(scope) = 0 OR octet_length(scope) > 256
+               OR revision_number < 1
+               OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)
+           LIMIT 1`,
+          [scopesJson],
+        );
+        if (bad.length > 0) return undefined;
+        const top = await q.query<MemoryRow>(
+          `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
+           WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb)) AND status = 'live'
+           ORDER BY seq DESC, id ASC
+           LIMIT $2::bigint`,
+          [scopesJson, fetchLimit],
+        );
+        if (top.length < fetchLimit) return top.map(memoryFromRow);
+        const cutoffRow = top[maxEntries - 1];
+        if (cutoffRow === undefined) return undefined;
+        const cutoffSeq = Number(cutoffRow.seq);
+        const pinnedOrSummaries = await q.query<MemoryRow>(
+          `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
+           WHERE scope IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+             AND status = 'live'
+             AND (sources IS NOT NULL OR pinned = true)`,
+          [scopesJson],
+        );
+        const byId = new Map<string, Memory>();
+        for (const row of top) byId.set(row.id, memoryFromRow(row));
+        for (const row of pinnedOrSummaries) {
+          if (!byId.has(row.id)) byId.set(row.id, memoryFromRow(row));
+        }
+        const missingSources = new Set<string>();
+        for (const memory of byId.values()) {
+          if (memory.sources === undefined) continue;
+          for (const src of memory.sources) {
+            if (!byId.has(src.memoryId)) missingSources.add(src.memoryId);
+          }
+        }
+        if (missingSources.size > 0) {
+          const sourceRows = await q.query<MemoryRow>(
+            `SELECT ${MEMORY_COLUMNS} FROM ${s}.memories
+             WHERE id IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+               AND scope IN (SELECT jsonb_array_elements_text($2::text::jsonb))
+               AND status = 'live'`,
+            [JSON.stringify([...missingSources]), scopesJson],
+          );
+          for (const row of sourceRows) {
+            if (!byId.has(row.id)) byId.set(row.id, memoryFromRow(row));
+          }
+        }
+        const candidates = [...byId.values()];
+        return hasSufficientWakeCandidates(candidates, maxEntries, cutoffSeq)
+          ? candidates
+          : undefined;
+      });
     },
 
     async findByTerms({ scopes, terms, choose }) {
