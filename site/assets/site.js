@@ -249,6 +249,7 @@
         window.history.replaceState(window.history.state, "", url);
       }
       applyLabels();
+      clearCopyFeedback();
       if (lib) switchWorlds(before);
     });
   }
@@ -260,6 +261,22 @@
   const copyTimers = new WeakMap();
   const copyRafs = new WeakMap();
   let lastCopyMessage = "";
+
+  function clearCopyFeedback() {
+    for (const button of $$('button[command="--copy"]')) {
+      window.clearTimeout(copyTimers.get(button));
+      window.cancelAnimationFrame(copyRafs.get(button));
+      copyRafs.delete(button);
+      button.removeAttribute("data-copied");
+      button.removeAttribute("data-failed");
+      const status = button.nextElementSibling;
+      if (status) {
+        status.textContent = "";
+        status.removeAttribute("data-shown");
+      }
+    }
+    lastCopyMessage = "";
+  }
 
   function reportCopy(button, ok, label) {
     const status = button.nextElementSibling;

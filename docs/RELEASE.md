@@ -91,8 +91,8 @@ record asset names and hashes beside the gate/benchmark hashes. Renaming the bin
 its bytes; the checksum entry must name the release asset.
 
 `--aot` cannot cross-compile, so the other binaries come from the hosted CI run of the push to
-`main` that made the final commit: its `cli` job builds each platform natively with the Bun
-pinned in `build/bun-toolchain.txt`, and `bun-linux` and `bun-native` run the suite against
+`main` that made the final commit: its `cli-unix` and `cli-windows` jobs build each platform natively with the Bun
+pinned in `build/bun-toolchain.txt`, and `bun-linux`, `bun-linux-arm` and `bun-windows` run the suite against
 those exact binaries, and `attest` signs SLSA build provenance for each of them (Sigstore,
 `actions/attest`), so `gh attestation verify <asset> --repo mneves75/relembra` binds a published
 Linux or Windows asset to that workflow and commit by digest. Every job of that run must pass,

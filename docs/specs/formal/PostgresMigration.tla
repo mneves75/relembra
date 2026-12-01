@@ -185,7 +185,6 @@ NewerMigrate ==
 
 ForeignPrecreate ==
   /\ ~schemaExists
-  /\ advLock = "none"
   /\ schemaExists' = TRUE
   /\ schemaOwner' = "foreign"
   /\ ver' = 0

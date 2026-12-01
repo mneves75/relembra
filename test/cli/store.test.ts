@@ -337,9 +337,6 @@ describe("store errors exit 3 with a JSON error document", () => {
     "mcp closes its SQLite store and runs final WAL scrub when stdin rejects (M6)",
     async () => {
       withStore();
-      const raw = new DatabaseSync(box.store);
-      raw.exec("UPDATE wal_scrub SET redacted = 1, scrubbed = 0 WHERE id = 1");
-      raw.close();
 
       const origIter = process.stdin[Symbol.asyncIterator];
       const origErr = process.stderr.write.bind(process.stderr);
@@ -350,6 +347,11 @@ describe("store errors exit 3 with a JSON error document", () => {
       }) as typeof process.stderr.write;
       process.stdin[Symbol.asyncIterator] = async function* () {
         yield* [];
+        // Mark WAL scrub pending AFTER openSqliteStore has finished open-time scrubbing, so only
+        // close-time scrubbing in `finally` can clear the marker.
+        const raw = new DatabaseSync(box.store);
+        raw.exec("UPDATE wal_scrub SET redacted = redacted + 1 WHERE id = 1");
+        raw.close();
         throw new Error("simulated stdin failure");
       };
       try {
