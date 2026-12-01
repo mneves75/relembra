@@ -48,7 +48,29 @@ const ESCAPES: Readonly<Record<string, string>> = {
  * stays on its own line and shows no raw invisible character. What the guard accepts (the emoji
  * joiners and selectors included) is escaped exactly as eval/PROTOCOL.md's rendering says.
  */
+function isAscii(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) > 0x7f) return false;
+  }
+  return true;
+}
+
 export function escapeText(value: string): string {
+  let hasNonPrintableOrNonAscii = false;
+  let hasMarkup = false;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code >= 0x7f) {
+      hasNonPrintableOrNonAscii = true;
+      break;
+    }
+    if (code === 38 || code === 60 || code === 62 || code === 34) {
+      hasMarkup = true;
+    }
+  }
+  if (!hasNonPrintableOrNonAscii) {
+    return hasMarkup ? value.replace(/[&<>"]/g, (char) => ESCAPES[char] as string) : value;
+  }
   const markup = value.replace(/[&<>"]/g, (char) => ESCAPES[char] as string);
   return replaceUnseen(markup, (char) => `&#${char.codePointAt(0)};`);
 }
@@ -56,7 +78,7 @@ export function escapeText(value: string): string {
 const encoder = new TextEncoder();
 
 export function utf8Bytes(text: string): number {
-  return encoder.encode(text).length;
+  return isAscii(text) ? text.length : encoder.encode(text).length;
 }
 
 /**

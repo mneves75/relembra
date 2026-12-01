@@ -14,8 +14,16 @@ export interface Ranked {
   readonly score: number;
 }
 
+function isAscii(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) > 0x7f) return false;
+  }
+  return true;
+}
+
 /** §1: NFKD, drop combining marks (Mn), lower-case. */
 function normalise(text: string): string {
+  if (isAscii(text)) return text.toLowerCase();
   return text
     .normalize("NFKD")
     .replace(/\p{Mn}/gu, "")
@@ -35,11 +43,33 @@ const STOP_WORDS: ReadonlySet<string> = new Set(
 
 /** Characters are code points: a supplementary-plane letter is one character, not two units. */
 function characters(token: string): number {
-  return [...token].length;
+  return isAscii(token) ? token.length : [...token].length;
 }
 
 /** §2: split on non-letter, non-digit runs; drop single characters other than a digit. */
 function tokenize(text: string): string[] {
+  if (isAscii(text)) {
+    const lower = text.toLowerCase();
+    const tokens: string[] = [];
+    let start = -1;
+    for (let i = 0; i <= lower.length; i++) {
+      const code = i < lower.length ? lower.charCodeAt(i) : 0;
+      const isAlnum = (code >= 97 && code <= 122) || (code >= 48 && code <= 57);
+      if (isAlnum) {
+        if (start < 0) start = i;
+      } else if (start >= 0) {
+        const len = i - start;
+        if (len > 1) {
+          tokens.push(lower.slice(start, i));
+        } else {
+          const single = lower.charCodeAt(start);
+          if (single >= 48 && single <= 57) tokens.push(lower.slice(start, i));
+        }
+        start = -1;
+      }
+    }
+    return tokens;
+  }
   return normalise(text)
     .split(/[^\p{L}\p{N}]+/u)
     .filter((token) => characters(token) > 1 || /^\p{Nd}$/u.test(token));
