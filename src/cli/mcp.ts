@@ -193,6 +193,13 @@ const READ_ONLY = { readOnlyHint: true, openWorldHint: false };
 
 const structured = (data: Json): ToolOutput => ({ text: JSON.stringify(data), structured: data });
 
+const optBudget = (budgetBytes?: number) => (budgetBytes === undefined ? {} : { budgetBytes });
+
+const objSchema = (
+  properties: Readonly<Record<string, Property>>,
+  required: readonly string[] = [],
+): InputSchema => ({ type: "object", properties, required, additionalProperties: false });
+
 /** The tools, in the fixed order tools/list returns them. */
 const TOOLS: readonly Tool[] = [
   {
@@ -202,9 +209,8 @@ const TOOLS: readonly Tool[] = [
       "Writes one memory in this project's scope: one fact on one line, at most 280 UTF-8 " +
       "bytes, never a credential. Pass an idempotencyKey to make a retry safe: the same key and " +
       "text return the first write's memory id; without one, every call writes.",
-    inputSchema: {
-      type: "object",
-      properties: {
+    inputSchema: objSchema(
+      {
         text: { type: "string", description: "The fact, on one line" },
         pin: { type: "boolean", description: "Pin the memory, so wake renders it first" },
         trust: {
@@ -220,9 +226,8 @@ const TOOLS: readonly Tool[] = [
           description: "A key unique to this write, the same on every retry of it",
         },
       },
-      required: ["text"],
-      additionalProperties: false,
-    },
+      ["text"],
+    ),
     outputSchema: memoryIdOutput,
     annotations: {
       readOnlyHint: false,
@@ -257,9 +262,8 @@ const TOOLS: readonly Tool[] = [
     description:
       "Ranked search over this project's memories, and the global scope's when the host sets " +
       "one, best first, rendered as attributed evidence within a byte budget.",
-    inputSchema: {
-      type: "object",
-      properties: {
+    inputSchema: objSchema(
+      {
         query: { type: "string", description: "Free text, at most 1,000 characters" },
         limit: {
           type: "integer",
@@ -269,15 +273,14 @@ const TOOLS: readonly Tool[] = [
         },
         budget,
       },
-      required: ["query"],
-      additionalProperties: false,
-    },
+      ["query"],
+    ),
     annotations: READ_ONLY,
     async run(host, args) {
       const rendering = await host.relembra.findRendering(null, {
         query: args.query as string,
         ...(args.limit === undefined ? {} : { limit: args.limit }),
-        ...(args.budget === undefined ? {} : { budgetBytes: args.budget }),
+        ...optBudget(args.budget),
         carrier: host.carrier,
       });
       return { text: rendering.text };
@@ -289,20 +292,15 @@ const TOOLS: readonly Tool[] = [
     description:
       "The bounded block for one topic: its best memories, then their summaries, rendered as " +
       "attributed evidence.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        topic: { type: "string", description: "Free text, at most 1,000 characters" },
-        budget,
-      },
-      required: ["topic"],
-      additionalProperties: false,
-    },
+    inputSchema: objSchema(
+      { topic: { type: "string", description: "Free text, at most 1,000 characters" }, budget },
+      ["topic"],
+    ),
     annotations: READ_ONLY,
     async run(host, args) {
       const rendering = await host.relembra.brief(null, {
         topic: args.topic as string,
-        ...(args.budget === undefined ? {} : { budgetBytes: args.budget }),
+        ...optBudget(args.budget),
         carrier: host.carrier,
       });
       return { text: rendering.text };
@@ -314,12 +312,7 @@ const TOOLS: readonly Tool[] = [
     description:
       "The bounded block a session starts with: pinned memories, recent ones, summaries, then " +
       "an index of the rest.",
-    inputSchema: {
-      type: "object",
-      properties: { budget },
-      required: [],
-      additionalProperties: false,
-    },
+    inputSchema: objSchema({ budget }),
     annotations: READ_ONLY,
     async run(host, args) {
       const scopes =
@@ -327,7 +320,7 @@ const TOOLS: readonly Tool[] = [
           ? { session: host.scope }
           : { session: host.scope, global: host.globalScope };
       const rendering = await composeWake(host.relembra, scopes, {
-        ...(args.budget === undefined ? {} : { budgetBytes: args.budget }),
+        ...optBudget(args.budget),
         carrier: host.carrier,
       });
       return { text: rendering.text };
@@ -339,12 +332,9 @@ const TOOLS: readonly Tool[] = [
     description:
       "Hides a memory written at agent trust or lower from every agent, with the summaries " +
       "derived from it; a person reviewing the store still sees it.",
-    inputSchema: {
-      type: "object",
-      properties: { memoryId: { type: "string", description: "The id of the memory" } },
-      required: ["memoryId"],
-      additionalProperties: false,
-    },
+    inputSchema: objSchema({ memoryId: { type: "string", description: "The id of the memory" } }, [
+      "memoryId",
+    ]),
     outputSchema: memoryIdOutput,
     annotations: {
       readOnlyHint: false,
@@ -363,16 +353,7 @@ const TOOLS: readonly Tool[] = [
 const TOOLS_BY_NAME = new Map(TOOLS.map((tool) => [tool.name, tool]));
 
 /** The tool definitions tools/list returns. */
-const TOOL_LIST = TOOLS.map(
-  ({ name, title, description, inputSchema, outputSchema, annotations }) => ({
-    name,
-    title,
-    description,
-    inputSchema,
-    ...(outputSchema === undefined ? {} : { outputSchema }),
-    annotations,
-  }),
-);
+const TOOL_LIST = TOOLS.map(({ run: _run, ...meta }) => meta);
 
 function legacyTools(version: LegacyVersion): Json[] {
   return TOOL_LIST.map(({ name, title, description, inputSchema, outputSchema, annotations }) => ({
@@ -387,49 +368,48 @@ function legacyTools(version: LegacyVersion): Json[] {
   }));
 }
 
+function propertyProblem(name: string, property: Property, value: unknown): string | undefined {
+  if (property.type === "boolean") {
+    return typeof value === "boolean" ? undefined : `${name} must be true or false`;
+  }
+  if (property.type === "integer") {
+    const ok =
+      typeof value === "number" &&
+      Number.isSafeInteger(value) &&
+      value >= property.minimum &&
+      value <= property.maximum;
+    return ok
+      ? undefined
+      : `${name} must be a whole number from ${property.minimum} to ${property.maximum}`;
+  }
+  if (typeof value !== "string") return `${name} must be a string`;
+  const length = [...value].length;
+  if (property.minLength !== undefined && length < property.minLength) {
+    return `${name} must have at least ${property.minLength} characters`;
+  }
+  if (property.maxLength !== undefined && length > property.maxLength) {
+    return `${name} must have at most ${property.maxLength} characters`;
+  }
+  if (property.enum !== undefined && !property.enum.includes(value)) {
+    return `${name} must be one of ${property.enum.join(", ")}`;
+  }
+  return undefined;
+}
+
 /**
  * Why `args` breaks `schema`, or undefined. The advertised schema is the one enforced. A problem
  * names a declared argument, never a value or an undeclared name, both of which are input.
  */
 function schemaProblem(schema: InputSchema, args: Json): string | undefined {
-  for (const name of Object.keys(args)) {
-    if (!Object.hasOwn(schema.properties, name)) return "an argument this tool does not take";
+  if (Object.keys(args).some((name) => !Object.hasOwn(schema.properties, name))) {
+    return "an argument this tool does not take";
   }
-  for (const name of schema.required) {
-    if (!Object.hasOwn(args, name)) return `missing argument ${name}`;
-  }
+  const missing = schema.required.find((name) => !Object.hasOwn(args, name));
+  if (missing !== undefined) return `missing argument ${missing}`;
   for (const [name, property] of Object.entries(schema.properties)) {
     if (!Object.hasOwn(args, name)) continue;
-    const value = args[name];
-    switch (property.type) {
-      case "string": {
-        if (typeof value !== "string") return `${name} must be a string`;
-        const length = [...value].length;
-        if (property.minLength !== undefined && length < property.minLength) {
-          return `${name} must have at least ${property.minLength} characters`;
-        }
-        if (property.maxLength !== undefined && length > property.maxLength) {
-          return `${name} must have at most ${property.maxLength} characters`;
-        }
-        if (property.enum !== undefined && !property.enum.includes(value)) {
-          return `${name} must be one of ${property.enum.join(", ")}`;
-        }
-        break;
-      }
-      case "integer":
-        if (
-          typeof value !== "number" ||
-          !Number.isSafeInteger(value) ||
-          value < property.minimum ||
-          value > property.maximum
-        ) {
-          return `${name} must be a whole number from ${property.minimum} to ${property.maximum}`;
-        }
-        break;
-      case "boolean":
-        if (typeof value !== "boolean") return `${name} must be true or false`;
-        break;
-    }
+    const problem = propertyProblem(name, property, args[name]);
+    if (problem !== undefined) return problem;
   }
   return undefined;
 }
@@ -486,16 +466,16 @@ function cancellationKey(method: string, params: unknown): string | undefined {
 
 /** A batch cancellation can name a preceding request, never a request not yet sent. */
 function batchCancellations(elements: readonly BatchElement[]): Set<Request> {
-  const prior: Request[] = [];
+  const byKey = new Map<string, Request[]>();
   const cancelled = new Set<Request>();
   for (const element of elements) {
-    if ("request" in element) prior.push(element.request);
-    else if ("notification" in element) {
+    if ("request" in element) {
+      const list = byKey.get(element.request.key) ?? [];
+      list.push(element.request);
+      byKey.set(element.request.key, list);
+    } else if ("notification" in element) {
       const key = cancellationKey(element.notification.method, element.notification.params);
-      if (key === undefined) continue;
-      for (const request of prior) {
-        if (request.key === key) cancelled.add(request);
-      }
+      for (const req of key === undefined ? [] : (byKey.get(key) ?? [])) cancelled.add(req);
     }
   }
   return cancelled;
@@ -518,46 +498,17 @@ function initializeResult(id: Id, version: LegacyVersion): Json {
   );
 }
 
-async function answerLegacy(
-  request: Request,
-  host: McpHost,
-  log: (message: string) => void,
-  version: LegacyVersion,
-): Promise<Json> {
-  const { id, method, params } = request;
-  switch (method) {
-    case "ping":
-      return resultResponse(id, {}, version);
-    case "tools/list":
-      if (Object.hasOwn(params, "cursor")) {
-        return errorResponse(id, INVALID_PARAMS, "Invalid params: unknown cursor");
-      }
-      return resultResponse(id, { tools: legacyTools(version) }, version);
-    case "tools/call":
-      return callTool(id, params, host, log, version);
-    default:
-      return errorResponse(id, METHOD_NOT_FOUND, "Method not found");
+function listToolsResponse(id: Id, params: Params, version: ProtocolVersion): Json {
+  // This server never pages, so it never issued a cursor.
+  if (Object.hasOwn(params, "cursor")) {
+    return errorResponse(id, INVALID_PARAMS, "Invalid params: unknown cursor");
   }
+  const tools = version === PROTOCOL_VERSION ? TOOL_LIST : legacyTools(version);
+  const extra = version === PROTOCOL_VERSION ? CACHE : {};
+  return resultResponse(id, { tools, ...extra }, version);
 }
 
-/** The answer to one request. Never throws. */
-async function answer(
-  request: Request,
-  host: McpHost,
-  log: (message: string) => void,
-  legacyVersion: LegacyVersion | undefined,
-): Promise<Json> {
-  const { id, method, params } = request;
-  const meta = params._meta;
-  if (
-    legacyVersion !== undefined &&
-    !(isObject(meta) && Object.hasOwn(meta, PROTOCOL_VERSION_KEY))
-  ) {
-    return answerLegacy(request, host, log, legacyVersion);
-  }
-  if (method !== "server/discover" && method !== "tools/list" && method !== "tools/call") {
-    return errorResponse(id, METHOD_NOT_FOUND, "Method not found");
-  }
+function modernMetaError(id: Id, meta: unknown): Json | undefined {
   if (!isObject(meta) || typeof meta[PROTOCOL_VERSION_KEY] !== "string") {
     return errorResponse(id, INVALID_PARAMS, `Invalid params: _meta needs ${PROTOCOL_VERSION_KEY}`);
   }
@@ -575,23 +526,61 @@ async function answer(
       requested,
     });
   }
-  switch (method) {
-    case "server/discover":
+  return undefined;
+}
+
+/** The answer to one request. Never throws. */
+async function answer(
+  request: Request,
+  host: McpHost,
+  log: (message: string) => void,
+  legacyVersion: LegacyVersion | undefined,
+): Promise<Json> {
+  const { id, method, params } = request;
+  const meta = params._meta;
+  const isLegacy =
+    legacyVersion !== undefined && !(isObject(meta) && Object.hasOwn(meta, PROTOCOL_VERSION_KEY));
+  const version: ProtocolVersion = isLegacy ? legacyVersion : PROTOCOL_VERSION;
+  if (isLegacy) {
+    if (method === "ping") return resultResponse(id, {}, version);
+  } else if (method === "server/discover" || method === "tools/list" || method === "tools/call") {
+    const metaError = modernMetaError(id, meta);
+    if (metaError !== undefined) return metaError;
+    if (method === "server/discover") {
       return resultResponse(id, {
         supportedVersions: SUPPORTED_VERSIONS,
         capabilities: { tools: {} },
         instructions: INSTRUCTIONS,
         ...CACHE,
       });
-    case "tools/list":
-      // This server never pages, so it never issued a cursor.
-      if (Object.hasOwn(params, "cursor")) {
-        return errorResponse(id, INVALID_PARAMS, "Invalid params: unknown cursor");
-      }
-      return resultResponse(id, { tools: TOOL_LIST, ...CACHE });
-    default:
-      return callTool(id, params, host, log);
+    }
   }
+  if (method === "tools/list") return listToolsResponse(id, params, version);
+  if (method === "tools/call") return callTool(id, params, host, log, version);
+  return errorResponse(id, METHOD_NOT_FOUND, "Method not found");
+}
+
+function toolErrorResponse(
+  id: Id,
+  toolName: string,
+  error: unknown,
+  log: (message: string) => void,
+  version: ProtocolVersion,
+): Json {
+  // A refusal is a tool execution error the model can act on (server/tools, Error Handling),
+  // named by code and rule only: library messages never echo input, and these carry none.
+  if (error instanceof EgressDeniedError) return refusal(id, "egress-denied", version);
+  const failure = toCliError(error);
+  if (failure.exit === 3) {
+    // A store failure or a bug is a server error. The message can name a path: stderr only.
+    log(`tools/call ${toolName} failed: ${failure.code}`);
+    return errorResponse(id, INTERNAL_ERROR, "Internal error", { code: failure.code });
+  }
+  return refusal(
+    id,
+    failure.rule === undefined ? failure.code : `${failure.code} (${failure.rule})`,
+    version,
+  );
 }
 
 async function callTool(
@@ -629,20 +618,7 @@ async function callTool(
       version,
     );
   } catch (error) {
-    // A refusal is a tool execution error the model can act on (server/tools, Error Handling),
-    // named by code and rule only: library messages never echo input, and these carry none.
-    if (error instanceof EgressDeniedError) return refusal(id, "egress-denied", version);
-    const failure = toCliError(error);
-    if (failure.exit === 3) {
-      // A store failure or a bug is a server error. The message can name a path: stderr only.
-      log(`tools/call ${tool.name} failed: ${failure.code}`);
-      return errorResponse(id, INTERNAL_ERROR, "Internal error", { code: failure.code });
-    }
-    return refusal(
-      id,
-      failure.rule === undefined ? failure.code : `${failure.code} (${failure.rule})`,
-      version,
-    );
+    return toolErrorResponse(id, tool.name, error, log, version);
   }
 }
 
@@ -719,11 +695,14 @@ export async function serveMcp(
     }
   };
 
-  const enqueue = (job: Request | Batch) => {
-    queue.push(job);
+  const pokeWake = () => {
     const resolve = wake;
     wake = undefined;
     resolve?.();
+  };
+  const enqueue = (job: Request | Batch) => {
+    queue.push(job);
+    pokeWake();
   };
 
   /** Session changes happen here, in request order, before the answer is written. */
@@ -801,71 +780,85 @@ export async function serveMcp(
     }
   })();
 
+  const upcomingLegacyVersion = (): LegacyVersion | undefined => {
+    for (const job of queue) {
+      if ("elements" in job || job.method !== "initialize" || cancelled.has(job.key)) continue;
+      const version = negotiate(job.params.protocolVersion);
+      if (version !== undefined) return version;
+    }
+    return undefined;
+  };
+
+  const cancelBatchTargets = (elements: readonly BatchElement[], priorPending: Set<string>) => {
+    for (const element of elements) {
+      if (!("notification" in element)) continue;
+      const { method, params } = element.notification;
+      const key = cancellationKey(method, params);
+      if (key !== undefined && priorPending.has(key)) notify(method, params);
+    }
+  };
+
+  const receiveBatch = (items: unknown[]) => {
+    const batch: Batch = { elements: [] };
+    // A line known to be ineligible must not consume request slots. Before negotiation, the
+    // revision is set by the first queued initialize that will negotiate (one with a non-string
+    // protocolVersion is refused and sets nothing, one already cancelled is dropped unrun; any
+    // after the deciding one is refused), so the batch may take slots only when that one
+    // negotiates the batching revision. A cancellation read after this line cannot be foreseen.
+    const mayAccept =
+      legacyVersion === "2025-03-26" ||
+      (legacyVersion === undefined && upcomingLegacyVersion() === "2025-03-26");
+    if (mayAccept) {
+      // Snapshot keys already pending before this batch so notifications/cancelled inside the
+      // batch can cancel earlier queued or running requests without prematurely cancelling a
+      // later request in the same batch.
+      const priorPending = new Set(pendingByKey.keys());
+      for (const element of items) {
+        const response = triage(element, batch);
+        if (response !== undefined) batch.elements.push({ response });
+      }
+      // Only cancel eagerly once 2025-03-26 is negotiated; if a queued initialize has not run
+      // yet, defer to the worker so a rejected batch cannot cancel earlier work.
+      if (legacyVersion === "2025-03-26") cancelBatchTargets(batch.elements, priorPending);
+    }
+    // Count even a notification-only or invalid batch line until the worker handles it.
+    unflushed++;
+    enqueue(batch);
+  };
+
+  const fail = (code: number, message: string, data?: unknown) =>
+    reply(errorResponse(undefined, code, message, data));
+
   const receive = (frame: Frame) => {
     if (frame.kind === "oversized") {
-      reply(
-        errorResponse(undefined, INVALID_REQUEST, "Message too large", {
-          maxBytes: MAX_MESSAGE_BYTES,
-        }),
-      );
-      return;
+      return fail(INVALID_REQUEST, "Message too large", { maxBytes: MAX_MESSAGE_BYTES });
     }
-    if (frame.kind === "ill-formed") {
-      reply(errorResponse(undefined, PARSE_ERROR, "Parse error"));
-      return;
-    }
+    if (frame.kind !== "line") return fail(PARSE_ERROR, "Parse error");
     if (frame.text.trim() === "") return;
     let message: unknown;
     try {
       message = JSON.parse(frame.text);
     } catch {
-      reply(errorResponse(undefined, PARSE_ERROR, "Parse error"));
-      return;
+      return fail(PARSE_ERROR, "Parse error");
     }
-    if (Array.isArray(message)) {
-      const batch: Batch = { elements: [] };
-      // A line known to be ineligible must not consume request slots. Before negotiation, the
-      // revision is set by the first queued initialize that will negotiate (one with a non-string
-      // protocolVersion is refused and sets nothing, one already cancelled is dropped unrun; any
-      // after the deciding one is refused), so the batch may take slots only when that one
-      // negotiates the batching revision. A cancellation read after this line cannot be foreseen.
-      let upcoming: LegacyVersion | undefined;
-      for (const job of queue) {
-        if ("elements" in job || job.method !== "initialize" || cancelled.has(job.key)) continue;
-        upcoming = negotiate(job.params.protocolVersion);
-        if (upcoming !== undefined) break;
-      }
-      const mayAccept =
-        legacyVersion === "2025-03-26" ||
-        (legacyVersion === undefined && upcoming === "2025-03-26");
-      if (mayAccept) {
-        // Snapshot keys already pending before this batch so notifications/cancelled inside the
-        // batch can cancel earlier queued or running requests without prematurely cancelling a
-        // later request in the same batch.
-        const priorPending = new Set(pendingByKey.keys());
-        for (const element of message) {
-          const response = triage(element, batch);
-          if (response !== undefined) batch.elements.push({ response });
-        }
-        // Only cancel eagerly once 2025-03-26 is negotiated; if a queued initialize has not run
-        // yet, defer to the worker so a rejected batch cannot cancel earlier work.
-        if (legacyVersion === "2025-03-26") {
-          for (const element of batch.elements) {
-            if (!("notification" in element)) continue;
-            const key = cancellationKey(element.notification.method, element.notification.params);
-            if (key !== undefined && priorPending.has(key)) {
-              notify(element.notification.method, element.notification.params);
-            }
-          }
-        }
-      }
-      // Count even a notification-only or invalid batch line until the worker handles it.
-      unflushed++;
-      enqueue(batch);
-      return;
-    }
+    if (Array.isArray(message)) return receiveBatch(message);
     const immediate = triage(message);
     if (immediate !== undefined) reply(immediate);
+  };
+
+  const enqueueRequest = (id: Id, method: string, params: Params, batch?: Batch) => {
+    if (pendingCount >= MAX_PENDING_REQUESTS) {
+      return errorResponse(id, OVERLOADED, "Server overloaded: too many requests pending", {
+        maxPending: MAX_PENDING_REQUESTS,
+      });
+    }
+    const key = idKey(id);
+    pendingByKey.set(key, (pendingByKey.get(key) ?? 0) + 1);
+    pendingCount++;
+    const request = { id, key, method, params };
+    if (batch === undefined) enqueue(request);
+    else batch.elements.push({ request });
+    return undefined;
   };
 
   /** The answer a message gets at once, or undefined when it is queued or a notification. */
@@ -886,18 +879,7 @@ export async function serveMcp(
     }
     if (batch !== undefined && method === "initialize") return invalid(id);
     if (!isObject(params)) return errorResponse(id, INVALID_PARAMS, "Invalid params");
-    if (pendingCount >= MAX_PENDING_REQUESTS) {
-      return errorResponse(id, OVERLOADED, "Server overloaded: too many requests pending", {
-        maxPending: MAX_PENDING_REQUESTS,
-      });
-    }
-    const key = idKey(id);
-    pendingByKey.set(key, (pendingByKey.get(key) ?? 0) + 1);
-    pendingCount++;
-    const request = { id, key, method, params };
-    if (batch === undefined) enqueue(request);
-    else batch.elements.push({ request });
-    return undefined;
+    return enqueueRequest(id, method, params, batch);
   };
 
   /** Notifications: a cancellation marks a request still queued or running; others are ignored. */
@@ -922,9 +904,7 @@ export async function serveMcp(
     );
   }
   ended = true;
-  const resolve = wake;
-  wake = undefined;
-  resolve?.();
+  pokeWake();
   await worker;
   await untilFlushed(1);
 }

@@ -42,14 +42,21 @@ import {
   MAX_FIND_LIMIT,
   MAX_SUMMARY_SOURCES,
   type NoteProvenance,
-  type Relembra,
 } from "../relembra.js";
 import { escapeText, identityEgress, renderMemory } from "../render.js";
 import { OWNER_MODES, resolveStorePath } from "../sqlite/database.js";
 import { openSqliteStore, type SqliteStore } from "../sqlite/index.js";
 import { exportJsonl, type ImportReport, importJsonl, MAX_IMPORT_BYTES } from "../transfer.js";
 import { RELEMBRA_VERSION } from "../version.js";
-import { flagValue, hasFlag, intFlag, type Parsed, parseArgs, wantsJson } from "./args.js";
+import {
+  flagValue,
+  hasFlag,
+  intFlag,
+  type Parsed,
+  parseArgs,
+  parsePositiveInt,
+  wantsJson,
+} from "./args.js";
 import { ENV_VARS, usageText } from "./commands.js";
 import { confirmOwner } from "./confirm.js";
 import { CliError, toCliError, usage } from "./errors.js";
@@ -106,27 +113,35 @@ function transferPrincipal(env: CliEnv, scope: string): Principal {
   return principalFor(env, { session: scope }, "agent");
 }
 
+const envOr = (value: string | undefined, fallback: string) =>
+  value === undefined || value === "" ? fallback : value;
+
+function envProvenance(
+  env: CliEnv,
+  defaultHarness: string,
+  parsed?: Parsed,
+): Omit<NoteProvenance, "trust" | "source"> {
+  const pick = (flag: string, variable: string | undefined, fallback: string) =>
+    (parsed ? flagValue(parsed, flag) : undefined) ?? envOr(variable, fallback);
+  return {
+    agent: pick("--agent", env.RELEMBRA_AGENT, "unknown"),
+    harness: pick("--harness", env.RELEMBRA_HARNESS, defaultHarness),
+    model: pick("--model", env.RELEMBRA_MODEL, "unknown"),
+    host: hostname() || "unknown",
+  };
+}
+
 function provenanceFrom(context: Context): NoteProvenance {
   const { parsed, env } = context;
-  const pick = (flag: string, variable: string | undefined, fallback: string) =>
-    flagValue(parsed, flag) ?? (variable === undefined || variable === "" ? fallback : variable);
   const trust = flagValue(parsed, "--trust");
   if (trust !== undefined && !TRUSTS.includes(trust as Trust)) {
     throw usage("bad-value", "--trust takes owner, agent or untrusted");
   }
-  const source = flagValue(parsed, "--source");
   return {
-    agent: pick("--agent", env.RELEMBRA_AGENT, "unknown"),
-    harness: pick("--harness", env.RELEMBRA_HARNESS, "cli"),
-    model: pick("--model", env.RELEMBRA_MODEL, "unknown"),
-    host: hostname() || "unknown",
-    ...(source === undefined ? {} : { source }),
+    ...envProvenance(env, "cli", parsed),
+    ...opt("source", flagValue(parsed, "--source")),
     ...(trust === undefined ? {} : { trust: trust as Trust }),
   };
-}
-
-async function textOrStdin(positional: string | undefined): Promise<string> {
-  return positional ?? (await readStdinText());
 }
 
 const hasOwnerTrust = (memory: StoredMemory): memory is Memory =>
@@ -175,10 +190,10 @@ function changeLines(verb: string, owners: readonly Memory[]): string[] {
   return owners.length > 3 ? [...shown, `and ${owners.length - 3} more with owner trust`] : shown;
 }
 
-function opIdFrom(parsed: Parsed): { opId?: string } {
-  const opId = flagValue(parsed, "--op-id");
-  return opId === undefined ? {} : { opId };
-}
+const opt = <K extends string, V>(key: K, value: V | undefined) =>
+  (value === undefined ? {} : { [key]: value }) as { [P in K]?: V };
+
+const opIdFrom = (parsed: Parsed) => opt("opId", flagValue(parsed, "--op-id"));
 
 const lines = (memories: readonly Memory[]) =>
   memories
@@ -193,11 +208,10 @@ const lines = (memories: readonly Memory[]) =>
 function zoomText(memory: StoredMemory, sources: readonly ZoomSource[]): string {
   const e = escapeText;
   if (memory.status === "redacted") {
-    return [`id: ${e(memory.id)}`, `scope: ${e(memory.scope)}`, "status: redacted"].join("\n");
+    return `id: ${e(memory.id)}\nscope: ${e(memory.scope)}\nstatus: redacted`;
   }
-  const { revision } = memory;
-  const p = revision.provenance;
-  return [
+  const p = memory.revision.provenance;
+  const out = [
     renderMemory(memory),
     `status: ${memory.status}${memory.supersededBy === undefined ? "" : ` by ${e(memory.supersededBy)}`}`,
     `pinned: ${memory.pinned}`,
@@ -207,16 +221,18 @@ function zoomText(memory: StoredMemory, sources: readonly ZoomSource[]): string 
     `harness: ${e(p.harness)}`,
     `model: ${e(p.model)}`,
     `host: ${e(p.host)}`,
-    ...(p.source === undefined ? [] : [`source: ${e(p.source)}`]),
-    `op: ${e(p.opId)}`,
-    ...(memory.origin === undefined
-      ? []
-      : [`origin: ${e(memory.origin.memoryId)}@${memory.origin.revision}`]),
-    ...sources.map(
-      (s) =>
-        `source memory: ${e(s.memoryId)}@${s.revision} ${s.memory === null ? "not visible" : s.memory.status}`,
-    ),
-  ].join("\n");
+  ];
+  if (p.source !== undefined) out.push(`source: ${e(p.source)}`);
+  out.push(`op: ${e(p.opId)}`);
+  if (memory.origin !== undefined) {
+    out.push(`origin: ${e(memory.origin.memoryId)}@${memory.origin.revision}`);
+  }
+  for (const s of sources) {
+    out.push(
+      `source memory: ${e(s.memoryId)}@${s.revision} ${s.memory === null ? "not visible" : s.memory.status}`,
+    );
+  }
+  return out.join("\n");
 }
 
 interface ZoomSource {
@@ -286,10 +302,7 @@ function hookCommand(): string {
  */
 async function serveStdio(env: CliEnv, scopes: SessionScopes, store: SqliteStore): Promise<void> {
   const principal = principalFor(env, scopes, "agent");
-  const egress = identityEgress;
-  const relembra = createRelembra<null>({ store, policy: () => principal, egress });
-  const pick = (variable: string | undefined, fallback: string) =>
-    variable === undefined || variable === "" ? fallback : variable;
+  const relembra = createRelembra<null>({ store, policy: () => principal, egress: identityEgress });
   // A write to a closed pipe is reported through the write callback; without listeners on both
   // stdout and stderr, an EPIPE error event would end the process before the store closes.
   process.stdout.on("error", () => {});
@@ -310,12 +323,7 @@ async function serveStdio(env: CliEnv, scopes: SessionScopes, store: SqliteStore
       // One carrier per server process, for both protocol eras: a fresh id per process names it
       // as the carrier of everything it rendered (docs/CLI.md, relembra mcp, Exposure).
       carrier: { id: `mcp:${randomUUID()}`, kind: "mcp" },
-      provenance: {
-        agent: pick(env.RELEMBRA_AGENT, "unknown"),
-        harness: pick(env.RELEMBRA_HARNESS, "mcp"),
-        model: pick(env.RELEMBRA_MODEL, "unknown"),
-        host: hostname() || "unknown",
-      },
+      provenance: envProvenance(env, "mcp"),
     },
   );
 }
@@ -324,23 +332,24 @@ function wakeBudget(context: Context): number | undefined {
   const flag = intFlag(context.parsed, "--budget", MAX_BUDGET);
   if (flag !== undefined) return flag;
   const raw = context.env.RELEMBRA_WAKE_BUDGET;
-  if (raw === undefined || raw === "") return undefined;
-  if (!/^[0-9]{1,15}$/.test(raw)) {
-    throw usage("bad-value", `RELEMBRA_WAKE_BUDGET takes a whole number from 1 to ${MAX_BUDGET}`);
-  }
-  const number = Number(raw);
-  if (number < 1 || number > MAX_BUDGET) {
-    throw usage("bad-value", `RELEMBRA_WAKE_BUDGET takes a whole number from 1 to ${MAX_BUDGET}`);
-  }
-  return number;
+  return raw === undefined || raw === ""
+    ? undefined
+    : parsePositiveInt(raw, "RELEMBRA_WAKE_BUDGET", MAX_BUDGET);
 }
 
 /** Every session started through `relembra hook` (docs/CLI.md, relembra hook, Exposure). */
 const HOOK_CARRIER = { id: "hook:session-start", kind: "hook" } as const;
 
-function hookOutput(text: string): HookOutput {
-  return { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: text } };
-}
+const renderOutput = (rendering: { text: string; memoryIds: readonly string[] }): Output => ({
+  data: { text: rendering.text, memoryIds: rendering.memoryIds },
+  text: rendering.text,
+});
+
+const memoryOut = (memory: Memory): Output => ({ data: { memory }, text: memory.id });
+const listOut = (memories: readonly Memory[]): Output => ({
+  data: { memories },
+  text: lines(memories),
+});
 
 async function runStoreCommand(
   context: Context,
@@ -349,7 +358,6 @@ async function runStoreCommand(
   path: string,
 ): Promise<Output> {
   const { parsed } = context;
-  // Writes and maintenance name this scope; only reads also cover the global one.
   const scope = scopes.session;
   const name = parsed.command.name;
   const [first, second] = parsed.positionals;
@@ -359,148 +367,144 @@ async function runStoreCommand(
   }
   // Raised to owner only after the person at the terminal confirms (requireOwner).
   let ceiling: Trust = "agent";
-  const requireOwner = (lines: readonly string[]) => {
-    confirmOwner(lines);
+  const requireOwner = (promptLines: readonly string[]) => {
+    confirmOwner(promptLines);
     ceiling = "owner";
   };
-  /** A write's text, guard-checked before any prompt shows it, confirmed when it claims owner. */
-  const confirmedText = (text: string, provenance: NoteProvenance, lines: readonly string[]) => {
+  const relembra = createRelembra<null>({
+    store,
+    policy: () => principalFor(context.env, scopes, ceiling),
+    ...(maxAgeDays === undefined ? {} : { retention: [{ scope, maxAgeDays }] }),
+  });
+  const confirmedText = (
+    text: string,
+    provenance: NoteProvenance,
+    promptLines: readonly string[],
+  ) => {
     if (provenance.trust === "owner") {
       guardText(text);
-      requireOwner(lines);
+      requireOwner(promptLines);
     }
   };
-  /** A gated mutation, at agent trust again on every attempt (untilPlanHolds). */
   const gated = <T>(attempt: (changed: readonly string[]) => Promise<T>) =>
     untilPlanHolds((retry) => {
       ceiling = "agent";
       return attempt(retry ? ["(changed since the last prompt)"] : []);
     });
-  const relembra: Relembra<null> = createRelembra<null>({
-    store,
-    policy: () => principalFor(context.env, scopes, ceiling),
-    ...(maxAgeDays === undefined ? {} : { retention: [{ scope, maxAgeDays }] }),
-  });
 
-  switch (name) {
-    case "note": {
-      const provenance = provenanceFrom(context);
-      const text = await textOrStdin(first);
-      confirmedText(text, provenance, [`note: ${text}`]);
-      const memory = await relembra.note(null, {
-        scope,
-        text,
-        provenance,
-        pinned: hasFlag(parsed, "--pin"),
-        ...opIdFrom(parsed),
-      });
-      return { data: { memory }, text: memory.id };
-    }
-    case "find": {
-      const limit = intFlag(parsed, "--limit", MAX_FIND_LIMIT);
-      const results = await relembra.find(null, {
-        query: parsed.positionals.join(" "),
-        ...(limit === undefined ? {} : { limit }),
-      });
-      return { data: { results }, text: lines(results.map((result) => result.memory)) };
-    }
-    case "recall": {
-      const limit = intFlag(parsed, "--limit", MAX_RECALL_LIMIT);
-      const memories = await relembra.recall(null, {
-        includeRetracted: hasFlag(parsed, "--retracted"),
-        ...(limit === undefined ? {} : { limit }),
-      });
-      return { data: { memories }, text: lines(memories) };
-    }
-    case "wake":
-    case "brief": {
-      const budgetBytes =
-        name === "wake" ? wakeBudget(context) : intFlag(parsed, "--budget", MAX_BUDGET);
-      const budget = budgetBytes === undefined ? {} : { budgetBytes };
-      const rendering =
-        name === "wake"
-          ? await composeWake(relembra, scopes, budget)
-          : await relembra.brief(null, { topic: parsed.positionals.join(" "), ...budget });
-      return {
-        data: { text: rendering.text, memoryIds: rendering.memoryIds },
-        text: rendering.text,
-      };
-    }
-    case "zoom": {
-      const memory = await relembra.zoom(null, { memoryId: first as string });
-      const sources = await zoomSources((memoryId) => relembra.zoom(null, { memoryId }), memory);
-      return { data: { memory, sources }, text: zoomText(memory, sources) };
-    }
-    case "retract": {
-      const memoryId = first as string;
-      await gated(async (changed) => {
-        const expect = await relembra.redactionPreview(null, { memoryId });
-        const owners = ownersIn(expect, "retract");
-        if (owners.length > 0) requireOwner([...changed, ...changeLines("retract", owners)]);
-        await relembra.retract(null, { memoryId, expect });
-      });
-      return { data: { memoryId }, text: memoryId };
-    }
-    case "redact": {
-      const memoryId = first as string;
-      const redaction = await gated(async (changed) => {
-        const expect = await relembra.redactionPreview(null, { memoryId });
-        const owners = ownersIn(expect, "redact");
-        if (owners.length > 0) requireOwner([...changed, ...changeLines("redact", owners)]);
-        return relembra.redact(null, { memoryId, expect });
-      });
-      return { data: redaction, text: redactionText(redaction) };
-    }
-    case "supersede": {
-      const memoryId = first as string;
-      const provenance = provenanceFrom(context);
-      const text = await textOrStdin(second);
-      const memory = await gated(async (changed) => {
-        const expect = await relembra.redactionPreview(null, { memoryId });
-        const owners = ownersIn(expect, "supersede");
-        if (owners.length > 0) {
-          guardText(text);
-          requireOwner([...changed, ...changeLines("replace", owners), `with: ${text}`]);
-        } else confirmedText(text, provenance, [...changed, `replace with: ${text}`]);
-        return relembra.supersede(null, {
-          memoryId,
+  const gatedRedaction = async (mode: "retract" | "redact"): Promise<Output> => {
+    const memoryId = first as string;
+    const result = await gated(async (changed) => {
+      const expect = await relembra.redactionPreview(null, { memoryId });
+      const owners = ownersIn(expect, mode);
+      if (owners.length > 0) requireOwner([...changed, ...changeLines(mode, owners)]);
+      return mode === "retract"
+        ? relembra.retract(null, { memoryId, expect })
+        : relembra.redact(null, { memoryId, expect });
+    });
+    return mode === "retract"
+      ? { data: { memoryId }, text: memoryId }
+      : {
+          data: result,
+          text: redactionText(
+            result as { redacted: readonly string[]; derived: readonly string[] },
+          ),
+        };
+  };
+
+  const writeFact = async (
+    label: string,
+    writeFn: (text: string, provenance: NoteProvenance) => Promise<Memory>,
+  ) => {
+    const provenance = provenanceFrom(context);
+    const text = first ?? (await readStdinText());
+    confirmedText(text, provenance, [`${label}: ${text}`]);
+    return memoryOut(await writeFn(text, provenance));
+  };
+
+  const handlers: Record<string, () => Promise<Output>> = {
+    note: () =>
+      writeFact("note", (text, provenance) =>
+        relembra.note(null, {
+          scope,
           text,
           provenance,
           pinned: hasFlag(parsed, "--pin"),
-          expect,
           ...opIdFrom(parsed),
-        });
+        }),
+      ),
+    async find() {
+      const results = await relembra.find(null, {
+        query: parsed.positionals.join(" "),
+        ...opt("limit", intFlag(parsed, "--limit", MAX_FIND_LIMIT)),
       });
-      return { data: { memory }, text: memory.id };
-    }
-    case "pending": {
-      const limit = intFlag(parsed, "--limit", MAX_RECALL_LIMIT);
-      const memories = await relembra.pending(null, {
-        scope,
-        ...(limit === undefined ? {} : { limit }),
-      });
-      return { data: { memories }, text: lines(memories) };
-    }
-    case "summarize": {
+      return { data: { results }, text: lines(results.map((r) => r.memory)) };
+    },
+    recall: async () =>
+      listOut(
+        await relembra.recall(null, {
+          includeRetracted: hasFlag(parsed, "--retracted"),
+          ...opt("limit", intFlag(parsed, "--limit", MAX_RECALL_LIMIT)),
+        }),
+      ),
+    wake: async () =>
+      renderOutput(await composeWake(relembra, scopes, opt("budgetBytes", wakeBudget(context)))),
+    brief: async () =>
+      renderOutput(
+        await relembra.brief(null, {
+          topic: parsed.positionals.join(" "),
+          ...opt("budgetBytes", intFlag(parsed, "--budget", MAX_BUDGET)),
+        }),
+      ),
+    zoom: async () => {
+      const memory = await relembra.zoom(null, { memoryId: first as string });
+      const sources = await zoomSources((memoryId) => relembra.zoom(null, { memoryId }), memory);
+      return { data: { memory, sources }, text: zoomText(memory, sources) };
+    },
+    retract: () => gatedRedaction("retract"),
+    redact: () => gatedRedaction("redact"),
+    supersede: async () => {
+      const memoryId = first as string;
+      const provenance = provenanceFrom(context);
+      const text = second ?? (await readStdinText());
+      return memoryOut(
+        await gated(async (changed) => {
+          const expect = await relembra.redactionPreview(null, { memoryId });
+          const owners = ownersIn(expect, "supersede");
+          if (owners.length > 0) {
+            guardText(text);
+            requireOwner([...changed, ...changeLines("replace", owners), `with: ${text}`]);
+          } else confirmedText(text, provenance, [...changed, `replace with: ${text}`]);
+          return relembra.supersede(null, {
+            memoryId,
+            text,
+            provenance,
+            pinned: hasFlag(parsed, "--pin"),
+            expect,
+            ...opIdFrom(parsed),
+          });
+        }),
+      );
+    },
+    pending: async () =>
+      listOut(
+        await relembra.pending(null, {
+          scope,
+          ...opt("limit", intFlag(parsed, "--limit", MAX_RECALL_LIMIT)),
+        }),
+      ),
+    summarize: () => {
       const sources = (parsed.flags.get("--of") ?? []).map(parseSource);
       if (sources.length === 0)
         throw usage("missing-value", "summarize needs --of <id>@<revision>");
       if (sources.length > MAX_SUMMARY_SOURCES) {
         throw usage("bad-value", `summarize takes at most ${MAX_SUMMARY_SOURCES} --of sources`);
       }
-      const provenance = provenanceFrom(context);
-      const text = await textOrStdin(first);
-      confirmedText(text, provenance, [`summary: ${text}`]);
-      const memory = await relembra.submitSummary(null, {
-        scope,
-        sources,
-        text,
-        provenance,
-        ...opIdFrom(parsed),
-      });
-      return { data: { memory }, text: memory.id };
-    }
-    case "sweep": {
+      return writeFact("summary", (text, provenance) =>
+        relembra.submitSummary(null, { scope, sources, text, provenance, ...opIdFrom(parsed) }),
+      );
+    },
+    async sweep() {
       const now = Date.now();
       // Expiring an owner memory changes it too: confirm first, over exactly what sweep(now)
       // redacts (superseded memories and derived summaries included).
@@ -517,18 +521,17 @@ async function runStoreCommand(
         return relembra.sweep(now, { expect });
       });
       return { data: redaction, text: redactionText(redaction) };
-    }
-    case "check":
-      return check(scope, store, path);
-    case "export": {
+    },
+    check: () => check(scope, store, path),
+    async export() {
       const jsonl = await exportJsonl(store, transferPrincipal(context.env, scope), { scope });
       const [header, ...events] = jsonl
         .split("\n")
         .slice(0, -1)
-        .map((line) => JSON.parse(line) as unknown);
+        .map((l) => JSON.parse(l) as unknown);
       return { data: { header, events }, text: jsonl };
-    }
-    case "import": {
+    },
+    async import() {
       const optmem = flagValue(parsed, "--optmem");
       if ((optmem === undefined) === (first === undefined)) {
         throw usage("missing-argument", "import takes a file, or --optmem <dir>, not both");
@@ -542,22 +545,25 @@ async function runStoreCommand(
             )
           : await importFromOptmem(context, scope, store, optmem);
       return { data: report, text: reportText(report) };
-    }
-    case "hook": {
-      const budgetBytes = wakeBudget(context);
+    },
+    async hook() {
       // The harness puts the wake in a session the CLI cannot name, so every session start shares
       // one carrier: a redaction names it pending, and once every memory a wake carries has been
       // recorded, a session start writes nothing (docs/CLI.md, relembra hook).
       const rendering = await composeWake(relembra, scopes, {
         carrier: HOOK_CARRIER,
-        ...(budgetBytes === undefined ? {} : { budgetBytes }),
+        ...opt("budgetBytes", wakeBudget(context)),
       });
-      const output = hookOutput(rendering.text);
+      const output: HookOutput = {
+        hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: rendering.text },
+      };
       return { data: output, text: JSON.stringify(output) };
-    }
-    default:
-      throw new CliError("internal", `command ${name} has no handler`);
-  }
+    },
+  };
+
+  const handler = handlers[name];
+  if (handler === undefined) throw new CliError("internal", `command ${name} has no handler`);
+  return handler();
 }
 
 /** An export file's text: UTF-8, read whole. Unreadable or not UTF-8 is a usage error. */
@@ -592,37 +598,20 @@ async function importFromOptmem(
     throw usage("bad-value", "the OptMem log cannot be read");
   }
   const log = readRegularFile(join(real, "LOG.txt"), "the OptMem log");
-  const { agent, harness, model, host } = provenanceFrom(context);
   return importOptmem(store, transferPrincipal(context.env, scope), {
     scope,
     store: createHash("sha256").update(real).digest("hex").slice(0, 16),
     log,
-    provenance: { agent, harness, model, host },
+    provenance: envProvenance(context.env, "cli", context.parsed),
   });
 }
 
 const READ_CHUNK = 64 * 1024;
 
-/**
- * The bytes of the regular file at `path` (a symlink to one is followed), at most
- * MAX_IMPORT_BYTES (`too-large:file` otherwise). A FIFO, device, socket or directory is refused
- * (`bad-value`) before it is opened for reading, and the open itself does not block, so a FIFO
- * swapped in after that check cannot hang the import either: the open descriptor is checked
- * again, and is what is read. A file that grows past the cap while read is refused the same way.
- */
-function readRegularFile(path: string, what: string): Uint8Array {
-  const notFile = () => usage("bad-value", `${what} is not a regular file`);
-  let fd: number;
-  try {
-    if (!statSync(path).isFile()) throw notFile();
-    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
-  } catch (error) {
-    if (error instanceof CliError) throw error;
-    throw usage("bad-value", `${what} cannot be read`);
-  }
+function readFdBounded(fd: number, what: string): Uint8Array {
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile()) throw notFile();
+    if (!stat.isFile()) throw usage("bad-value", `${what} is not a regular file`);
     if (stat.size > MAX_IMPORT_BYTES) throw new ImportError("too-large", 0, "file");
     const chunks: Uint8Array[] = [];
     let total = 0;
@@ -641,6 +630,25 @@ function readRegularFile(path: string, what: string): Uint8Array {
   } finally {
     closeSync(fd);
   }
+}
+
+/**
+ * The bytes of the regular file at `path` (a symlink to one is followed), at most
+ * MAX_IMPORT_BYTES (`too-large:file` otherwise). A FIFO, device, socket or directory is refused
+ * (`bad-value`) before it is opened for reading, and the open itself does not block, so a FIFO
+ * swapped in after that check cannot hang the import either: the open descriptor is checked
+ * again, and is what is read. A file that grows past the cap while read is refused the same way.
+ */
+function readRegularFile(path: string, what: string): Uint8Array {
+  let fd: number;
+  try {
+    if (!statSync(path).isFile()) throw usage("bad-value", `${what} is not a regular file`);
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw usage("bad-value", `${what} cannot be read`);
+  }
+  return readFdBounded(fd, what);
 }
 
 function reportText(report: ImportReport): string {
@@ -693,25 +701,17 @@ function checkStoreHome(path: string): void {
   }
 }
 
-/**
- * The store's integrity: the open itself checks the store directory, file types, ownership and
- * modes, the schema version and SQLite's verification; then SQLite's integrity_check and every
- * event's JSON and format. Any failure is a store error.
- */
-async function check(scope: string, store: SqliteStore, path: string): Promise<Output> {
+function readStoreSnapshot(path: string) {
   const db = new DatabaseSync(pathToFileURL(resolveStorePath(path)).href, { readOnly: true });
-  let schemaVersion: number;
-  let events = 0;
-  let memories: number;
-  let erasurePending: { work: number; carriers: number };
   try {
     const integrity = db.prepare("PRAGMA integrity_check").all() as { integrity_check: string }[];
     if (integrity.length !== 1 || integrity[0]?.integrity_check !== "ok") {
       throw new CliError("integrity", "SQLite's integrity check failed", "sqlite");
     }
-    schemaVersion = (
+    const schemaVersion = (
       db.prepare("SELECT max(version) AS version FROM schema_version").get() as { version: number }
     ).version;
+    let events = 0;
     for (const row of db.prepare("SELECT body FROM events").iterate() as Iterable<{
       body: string;
     }>) {
@@ -731,42 +731,44 @@ async function check(scope: string, store: SqliteStore, path: string): Promise<O
       }
       events++;
     }
-    memories = (db.prepare("SELECT count(*) AS n FROM memories").get() as { n: number }).n;
+    const memories = (db.prepare("SELECT count(*) AS n FROM memories").get() as { n: number }).n;
     // Counts only: an outbox row's memory id and carrier ids may belong to other scopes.
-    erasurePending = db
+    const erasurePending = db
       .prepare("SELECT count(DISTINCT seq) AS work, count(*) AS carriers FROM erasure_pending")
       .get() as { work: number; carriers: number };
+    return { schemaVersion, events, memories, erasurePending };
   } finally {
     db.close();
   }
+}
+
+/**
+ * The store's integrity: the open itself checks the store directory, file types, ownership and
+ * modes, the schema version and SQLite's verification; then SQLite's integrity_check and every
+ * event's JSON and format. Any failure is a store error.
+ */
+async function check(scope: string, store: SqliteStore, path: string): Promise<Output> {
+  const snapshot = readStoreSnapshot(path);
   const walScrubPending = await store.walScrubPending();
-  const data = {
-    scope,
-    store: path,
-    integrity: "ok",
-    schemaVersion,
-    events,
-    memories,
-    walScrubPending,
-    erasurePending: { work: erasurePending.work, carriers: erasurePending.carriers },
-  };
-  const text = [
+  const { schemaVersion, events, memories, erasurePending } = snapshot;
+  const data = { scope, store: path, integrity: "ok", ...snapshot, walScrubPending };
+  const textLines = [
     `store: ${path}`,
     `scope: ${scope}`,
     "integrity: ok",
     `schema version: ${schemaVersion}`,
     `events: ${events}`,
     `memories: ${memories}`,
-    ...(walScrubPending
-      ? ["wal scrub: pending (a redaction's old pages may remain in the WAL)"]
-      : []),
-    ...(erasurePending.carriers > 0
-      ? [
-          `erasure pending: ${plural(erasurePending.work, "redaction")}, ${plural(erasurePending.carriers, "carrier")} not acknowledged by a host`,
-        ]
-      : []),
-  ].join("\n");
-  return { data, text };
+  ];
+  if (walScrubPending) {
+    textLines.push("wal scrub: pending (a redaction's old pages may remain in the WAL)");
+  }
+  if (erasurePending.carriers > 0) {
+    textLines.push(
+      `erasure pending: ${plural(erasurePending.work, "redaction")}, ${plural(erasurePending.carriers, "carrier")} not acknowledged by a host`,
+    );
+  }
+  return { data, text: textLines.join("\n") };
 }
 
 function plural(count: number, noun: string): string {
@@ -788,22 +790,19 @@ function init(env: CliEnv, cwd: string): { output: Output; store: SqliteStore } 
   }
   // Opening creates the directory (0700) and the file (0600), and migrates it.
   const store = openSqliteStore({ path });
+  const snippet = hookSnippet();
+  const snippetJson = JSON.stringify(snippet, null, 2);
   const output: Output = {
-    data: {
-      scope,
-      store: path,
-      created,
-      hooks: { claudeCode: hookSnippet(), codex: hookSnippet() },
-    },
+    data: { scope, store: path, created, hooks: { claudeCode: snippet, codex: snippet } },
     text: [
       `store: ${path} (${created ? "created" : "already there"})`,
       `scope: ${scope ?? "none here: run inside a git repository, or set RELEMBRA_SCOPE or RELEMBRA_GLOBAL_SCOPE"}`,
       "",
       "To wake every Claude Code session, add to .claude/settings.json (or ~/.claude/settings.json):",
-      JSON.stringify(hookSnippet(), null, 2),
+      snippetJson,
       "",
       "To wake every Codex session, add to .codex/hooks.json (or ~/.codex/hooks.json):",
-      JSON.stringify(hookSnippet(), null, 2),
+      snippetJson,
     ].join("\n"),
   };
   return { output, store };
@@ -815,8 +814,71 @@ function init(env: CliEnv, cwd: string): { output: Output; store: SqliteStore } 
  * Options that reached the runtime show in execArgv, which a plain run leaves empty.
  */
 function unsafeRuntime(env: CliEnv, execArgv: readonly string[]): boolean {
-  const set = (value: string | undefined) => value !== undefined && value !== "";
-  return set(env.BUN_OPTIONS) || set(env.BUN_BYTECODE_ORDER_OUT) || execArgv.length > 0;
+  return (
+    envOr(env.BUN_OPTIONS, "") !== "" ||
+    envOr(env.BUN_BYTECODE_ORDER_OUT, "") !== "" ||
+    execArgv.length > 0
+  );
+}
+
+const writeStream = (stream: NodeJS.WriteStream, text: string) => {
+  if (text !== "") stream.write(text.endsWith("\n") ? text : `${text}\n`);
+};
+
+const formatCliError = (prefix: string, error: CliError) =>
+  `${prefix}: ${error.message}${error.rule === undefined ? "" : ` (${error.rule})`}`;
+
+async function finishStoreCommand(
+  store: SqliteStore,
+  name: string,
+  hook: boolean,
+  output: Output,
+  succeed: (output: Output) => number,
+): Promise<number> {
+  // Commands that can redact (and hook) fail through the normal error path when WAL scrub cannot
+  // finish; other commands report their committed output first so a pending scrub from an
+  // earlier redaction never hides a committed memory id or causes duplicate retries.
+  if (name === "redact" || name === "sweep" || name === "import" || hook) {
+    await store.close();
+    return succeed(output);
+  }
+  const code = succeed(output);
+  try {
+    await store.close();
+  } catch (error) {
+    const failure = toCliError(error);
+    if (name !== "check" || failure.code !== "wal-scrub") {
+      writeStream(process.stderr, `relembra: ${failure.message}`);
+    }
+  }
+  return code;
+}
+
+const hookQuiet = (json: boolean): number => {
+  if (json) writeStream(process.stdout, JSON.stringify({ ok: true, data: null }));
+  return 0;
+};
+
+function handleMainError(error: unknown, hook: boolean, server: boolean, json: boolean): number {
+  const failure = toCliError(error);
+  if (hook) {
+    writeStream(process.stderr, `relembra hook: skipped (${failure.code})`);
+    return hookQuiet(json);
+  }
+  if (server) {
+    writeStream(process.stderr, formatCliError("relembra mcp", failure));
+    return failure.exit;
+  }
+  if (json) {
+    const body =
+      failure.rule === undefined
+        ? { code: failure.code }
+        : { code: failure.code, rule: failure.rule };
+    writeStream(process.stdout, JSON.stringify({ ok: false, error: body }));
+  } else {
+    writeStream(process.stderr, formatCliError("relembra", failure));
+  }
+  return failure.exit;
 }
 
 /** Runs one invocation and returns its exit code. */
@@ -827,17 +889,18 @@ export async function main(
   execArgv: readonly string[] = [],
 ): Promise<number> {
   const json = wantsJson(argv);
+  const firstCmd = argv.find((arg) => arg !== "--json");
   // The session-start hook must never break a session: whatever goes wrong, it exits 0 with
   // nothing for the session's context, and at most one line on stderr.
-  const hook = argv.find((arg) => arg !== "--json") === "hook";
+  const hook = firstCmd === "hook";
   // The MCP server's stdout carries protocol messages only, so it reports a failure to start on
   // stderr, with the CLI's exit code, whatever --json says (docs/CLI.md, mcp).
-  const server = argv.find((arg) => arg !== "--json") === "mcp";
-  const write = (stream: NodeJS.WriteStream, text: string) => {
-    if (text !== "") stream.write(text.endsWith("\n") ? text : `${text}\n`);
-  };
+  const server = firstCmd === "mcp";
   const succeed = (output: Output) => {
-    write(process.stdout, json ? JSON.stringify({ ok: true, data: output.data }) : output.text);
+    writeStream(
+      process.stdout,
+      json ? JSON.stringify({ ok: true, data: output.data }) : output.text,
+    );
     return 0;
   };
   let store: SqliteStore | undefined;
@@ -857,23 +920,16 @@ export async function main(
       return succeed({ data: { version: RELEMBRA_VERSION }, text: `relembra ${RELEMBRA_VERSION}` });
     }
     const { parsed } = result;
-    const context: Context = { parsed, env, cwd };
     const name = parsed.command.name;
     if (name === "init") {
       const opened = init(env, cwd);
-      store = opened.store;
-      const closing = store;
-      store = undefined;
-      await closing.close();
+      await opened.store.close();
       return succeed(opened.output);
     }
     const scopes = resolveScopes(env, cwd);
     const path = storePath(env, cwd);
     // No scope or no store yet is the hook's ordinary quiet case, not an error.
-    if (hook && (scopes === undefined || !existsSync(path))) {
-      if (json) write(process.stdout, JSON.stringify({ ok: true, data: null }));
-      return 0;
-    }
+    if (hook && (scopes === undefined || !existsSync(path))) return hookQuiet(json);
     if (scopes === undefined) {
       throw new CliError(
         "no-scope",
@@ -884,79 +940,32 @@ export async function main(
     checkStoreHome(path);
     store = openSqliteStore({ path });
     if (server) {
-      await serveStdio(env, scopes, store);
       const closing = store;
       store = undefined;
+      await serveStdio(env, scopes, closing);
       try {
         await closing.close();
       } catch (error) {
-        write(process.stderr, `relembra mcp: ${toCliError(error).message}`);
+        writeStream(process.stderr, `relembra mcp: ${toCliError(error).message}`);
       }
       return 0;
     }
-    const output = await runStoreCommand(context, scopes, store, path);
+    const output = await runStoreCommand({ parsed, env, cwd }, scopes, store, path);
     const closing = store;
     store = undefined;
-    // Commands that can redact (and hook) fail through the normal error path when WAL scrub cannot
-    // finish; other commands report their committed output first so a pending scrub from an
-    // earlier redaction never hides a committed memory id or causes duplicate retries.
-    if (name === "redact" || name === "sweep" || name === "import" || hook) {
-      await closing.close();
-      return succeed(output);
-    }
-    const code = succeed(output);
-    try {
-      await closing.close();
-    } catch (error) {
-      const failure = toCliError(error);
-      if (name !== "check" || failure.code !== "wal-scrub") {
-        write(process.stderr, `relembra: ${failure.message}`);
-      }
-    }
-    return code;
+    return await finishStoreCommand(closing, name, hook, output, succeed);
   } catch (error) {
-    const failure = toCliError(error);
-    if (hook) {
-      write(process.stderr, `relembra hook: skipped (${failure.code})`);
-      if (json) write(process.stdout, JSON.stringify({ ok: true, data: null }));
-      return 0;
-    }
-    if (server) {
-      write(
-        process.stderr,
-        `relembra mcp: ${failure.message}${failure.rule === undefined ? "" : ` (${failure.rule})`}`,
-      );
-      return failure.exit;
-    }
-    return fail(failure, json, write);
+    return handleMainError(error, hook, server, json);
   } finally {
     if (store !== undefined) {
       try {
         await store.close();
       } catch (error) {
         // Primary operation error takes precedence; report close failures on stderr only.
-        if (!hook) write(process.stderr, `relembra: ${toCliError(error).message}`);
+        if (!hook) writeStream(process.stderr, `relembra: ${toCliError(error).message}`);
       }
     }
   }
-}
-
-function fail(
-  error: CliError,
-  json: boolean,
-  write: (stream: NodeJS.WriteStream, text: string) => void,
-): number {
-  if (json) {
-    const body =
-      error.rule === undefined ? { code: error.code } : { code: error.code, rule: error.rule };
-    write(process.stdout, JSON.stringify({ ok: false, error: body }));
-  } else {
-    write(
-      process.stderr,
-      `relembra: ${error.message}${error.rule === undefined ? "" : ` (${error.rule})`}`,
-    );
-  }
-  return error.exit;
 }
 
 if (import.meta.main) {
@@ -991,6 +1000,5 @@ if (import.meta.main) {
     XDG_CONFIG_HOME,
     SystemRoot,
   };
-  const code = await main(process.argv.slice(2), env, process.cwd(), process.execArgv);
-  process.exitCode = code;
+  process.exitCode = await main(process.argv.slice(2), env, process.cwd(), process.execArgv);
 }
