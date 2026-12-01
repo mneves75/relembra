@@ -19,8 +19,8 @@ import { MIGRATIONS, migrate, SchemaTooNewError, schemaVersion } from "./migrati
 export { StoreBusyError };
 
 import { walImage } from "./wal-image.js";
-import { chainRefusal, storeFolderChain, trustedAccounts } from "./windows-acl.js";
-import { createStoreUnderLock, readWindowsChain } from "./windows-security.js";
+import { storeFolderChain } from "./windows-acl.js";
+import { createCheckedWindowsStore } from "./windows-security.js";
 
 /** Thrown when an existing store file, or its -wal or -shm file, grants group or others access. */
 export class StoreFileModeError extends Error {
@@ -216,15 +216,12 @@ function createWindowsStore(path: string): void {
     else if (existing.length === 0) missing.push(ancestor);
     else throw new Error("the Windows store ancestry changed during verification");
   }
-  const chain = readWindowsChain(executable, existing.reverse());
-  const refusal = chainRefusal(chain, trustedAccounts(sid));
-  if (refusal !== undefined) throw new Error(`${refusal}; no store is created under it`);
-  createStoreUnderLock(
+  createCheckedWindowsStore(
     executable,
     store,
     folder,
     missing.reverse(),
-    chain,
+    existing.reverse(),
     sid,
     storeFolderAccounts(sid),
   );

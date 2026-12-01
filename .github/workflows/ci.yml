@@ -31,12 +31,14 @@ jobs:
       - run: bun run lint
       - run: bun run typecheck
 
-  cli:
+  cli-unix:
     # The CLI is a Bun AOT binary (`--aot --trim`). No stable Bun has those flags yet, and --aot
     # builds only for the platform it runs on, so each platform builds natively with the one
     # pinned canary in build/bun-toolchain.txt (an immutable npm package, checked by sha512). These
-    # artifacts, from the push to main of the release commit, are the release's Linux and Windows
-    # binaries (docs/RELEASE.md). Pin the first stable Bun with --aot when it ships.
+    # artifacts, from the push to main of the release commit, are the release's Linux binaries
+    # (docs/RELEASE.md). Pin the first stable Bun with --aot when it ships.
+    # Split from cli-windows so Unix test jobs start as soon as Unix CLI binaries finish (~21 s)
+    # instead of waiting for Windows CLI builds (~82 s).
     name: cli binary (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -45,6 +47,45 @@ jobs:
           - { os: ubuntu-latest, platform: linux-x64 }
           - { os: ubuntu-24.04-arm, platform: linux-aarch64 }
           - { os: macos-latest, platform: darwin-aarch64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pinned Bun
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: scripts/bun-toolchain.sh "$PLATFORM" "$RUNNER_TEMP/bun" >> "$GITHUB_PATH"
+      - run: bun --revision
+      - run: bun install --frozen-lockfile
+      # Every platform's toolchain check, once: the bun-* test jobs skip both
+      # (RELEMBRA_SKIP_BUILD_TOOLCHAIN), whether their Bun is stable or this same pinned canary.
+      - name: This Bun has every build flag, and a changed cached binary is rebuilt
+        run: bun test test/build-flags.test.ts test/build-cache.test.ts
+      # Always built, never a cached binary, as scripts/ci.sh does.
+      - run: bun build/cli.ts --force
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: relembra-cli-${{ matrix.platform }}
+          # The checksum too: test/cli/install.test.ts installs the binary against it.
+          path: |
+            bin/relembra
+            bin/relembra.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  cli-windows:
+    # Windows CLI AOT binaries (released from the push to main). Separated from cli-unix so Unix
+    # lanes never block on Windows build latency, while keeping the exact required check names.
+    name: cli binary (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
           - { os: windows-latest, platform: windows-x64 }
           - { os: windows-11-arm, platform: windows-aarch64 }
     runs-on: ${{ matrix.os }}
@@ -69,28 +110,26 @@ jobs:
       # Always built, never a cached binary, as scripts/ci.sh does.
       - run: bun build/cli.ts --force
       - name: Windows AOT startup, with a released control on failure
-        if: runner.os == 'Windows'
         run: bun scripts/windows-cli-startup.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: relembra-cli-${{ matrix.platform }}
           # The checksum too: test/cli/install.test.ts installs the binary against it.
           path: |
-            bin/relembra
             bin/relembra.exe
             bin/relembra.sha256
           if-no-files-found: error
           retention-days: 30
 
-  # Signed SLSA build provenance for every binary `cli` built, on the push to main only: the
-  # release takes its Linux and Windows binaries from that run (docs/RELEASE.md), and
-  # `gh attestation verify <file> --repo <owner>/relembra` checks one against this workflow and
-  # commit. A separate job, so the build job and pull requests never hold these write permissions;
+  # Signed SLSA build provenance for every binary `cli-unix` and `cli-windows` built, on the push
+  # to main only: the release takes its Linux and Windows binaries from that run (docs/RELEASE.md),
+  # and `gh attestation verify <file> --repo <owner>/relembra` checks one against this workflow and
+  # commit. A separate job, so the build jobs and pull requests never hold these write permissions;
   # scripts/deploy.sh requires every job of the run green, this one included.
   attest:
     name: attest cli binaries
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: cli
+    needs: [cli-unix, cli-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -109,12 +148,12 @@ jobs:
             ${{ runner.temp }}/cli/*/relembra
             ${{ runner.temp }}/cli/*/relembra.exe
 
-  # Every test on stable Bun: the library, the CLI suite against the AOT binary from `cli`
+  # Every test on stable Bun: the library, the CLI suite against the AOT binary from `cli-unix`
   # (RELEMBRA_BINARY; with CI set, a missing binary fails the suite), and on Linux the Postgres
   # conformance suite against a Postgres 17 service, the image scripts/with-postgres.sh uses.
   bun-linux:
     name: bun (ubuntu-latest, postgres)
-    needs: cli
+    needs: cli-unix
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -155,7 +194,7 @@ jobs:
     # macOS runners have no service containers: the Postgres tests are skipped on purpose here
     # and run in bun-linux.
     name: bun (macos-latest)
-    needs: cli
+    needs: cli-unix
     runs-on: macos-latest
     timeout-minutes: 20
     env:
@@ -181,19 +220,44 @@ jobs:
           RELEMBRA_SKIP_BUILD_TOOLCHAIN: "1"
 
   # The CLI suite and the library on the other release platforms, with the pinned Bun. Its build
-  # toolchain tests already ran in `cli` with this Bun on this platform, so they are skipped here
-  # rather than run twice (about 40 s of test time on windows-11-arm). No service containers here:
-  # the Postgres tests run in bun-linux.
-  bun-native:
+  # toolchain tests already ran in `cli-unix`/`cli-windows` with this Bun on this platform, so they
+  # are skipped here rather than run twice (about 40 s of test time on windows-11-arm). No service
+  # containers here: the Postgres tests run in bun-linux.
+  bun-linux-arm:
+    name: bun (ubuntu-24.04-arm)
+    needs: cli-unix
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      RELEMBRA_SKIP_POSTGRES: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pinned Bun
+        env:
+          PLATFORM: linux-aarch64
+        run: scripts/bun-toolchain.sh "$PLATFORM" "$RUNNER_TEMP/bun" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: relembra-cli-linux-aarch64
+          path: ${{ runner.temp }}/cli
+      - run: chmod +x "$RUNNER_TEMP/cli/relembra"
+      - run: bun run test:all
+        env:
+          RELEMBRA_BINARY: ${{ runner.temp }}/cli/relembra
+          RELEMBRA_SKIP_BUILD_TOOLCHAIN: "1"
+
+  bun-windows:
     name: bun (${{ matrix.os }})
-    needs: cli
+    needs: cli-windows
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04-arm, platform: linux-aarch64, binary: relembra }
-          - { os: windows-latest, platform: windows-x64, binary: relembra.exe }
-          - { os: windows-11-arm, platform: windows-aarch64, binary: relembra.exe }
+          - { os: windows-latest, platform: windows-x64 }
+          - { os: windows-11-arm, platform: windows-aarch64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -214,12 +278,9 @@ jobs:
         with:
           name: relembra-cli-${{ matrix.platform }}
           path: ${{ runner.temp }}/cli
-      - env:
-          BINARY: ${{ matrix.binary }}
-        run: chmod +x "$RUNNER_TEMP/cli/$BINARY"
       - run: bun run test:all
         env:
-          RELEMBRA_BINARY: ${{ runner.temp }}/cli/${{ matrix.binary }}
+          RELEMBRA_BINARY: ${{ runner.temp }}/cli/relembra.exe
           RELEMBRA_SKIP_BUILD_TOOLCHAIN: "1"
 
   eval:
