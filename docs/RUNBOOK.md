@@ -13,9 +13,17 @@ from a device you trust, not the one you suspect.
      <https://github.com/settings/keys>.
    - npm: `npm token list`, then `npm token revoke <id>` for every token; publishing needs
      two-factor authentication, so also check the account's 2FA is still on (`npm profile get`).
+   - If the GitHub release workflow or its repository may be compromised, list the npm trusted
+     publishers with `npm trust list relembra`. Revoke the affected entry with
+     `npm trust revoke relembra --id=<trust-id>`. Revoking npm tokens does not remove GitHub's
+     publishing access through OIDC.
 2. Review what happened: the security log at <https://github.com/settings/security-log>, recent
    pushes and tags (`git ls-remote origin`), releases (`gh release list`), and the package
    (`npm view relembra time dist-tags`).
+   - Check unpublished uploads too. Run `npm stage list relembra`, inspect each pending entry
+     with `npm stage view <stage-id>`, and reject suspect entries with `npm stage reject <stage-id>`.
+     Rejecting a stage requires maintainer 2FA. Compare legitimate stages with the released archive
+     as described in [Publication](RELEASE.md#publication) before approving.
 3. Put back what changed.
    - A tag, release or branch that is not yours: compare it with the release evidence in
      `docs/eval/release-<version>.md` (commit, tree and asset hashes). Releases are immutable once
@@ -23,6 +31,9 @@ from a device you trust, not the one you suspect.
    - A bad npm version: move the dist-tag back (`npm dist-tag add relembra@<good> beta`), mark it
      (`npm deprecate relembra@<bad> "<reason>"`), and unpublish it if npm's policy still allows
      (`npm unpublish relembra@<bad>`).
+   - Restore revoked npm publishing access only after securing the GitHub repository and
+     verifying the release workflow. Follow [Publication](RELEASE.md#publication) to restore
+     the stage-only trusted publisher.
    - The site: revert the bad change on `main` through a pull request, then run
      `gh workflow run pages.yml --ref main`, which deploys `main`'s `site/`. Run it on `main` only:
      commits older than the workflow do not have it.
