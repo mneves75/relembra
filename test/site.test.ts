@@ -12,7 +12,7 @@
  * - an in-page link points at an id that does not exist;
  * - an inline script is not covered by the CSP hash, so the browser blocks it;
  * - a personal project or a private name reaches the public page;
- * - site/assets/site.min.js is stale, or the first visit outgrows its byte budget.
+ * - site/assets/site.min.js or site/assets/site.min.css is stale, or the first visit outgrows its byte budget.
  */
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -20,7 +20,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { runInNewContext } from "node:vm";
-import { buildSiteBundle, buildSiteScript } from "../scripts/site/build.js";
+import { buildSiteBundle, buildSiteCss, buildSiteScript } from "../scripts/site/build.js";
 import { createHash as siteCreateHash } from "../scripts/site/crypto.js";
 import { isDeepStrictEqual as siteDeepEqual } from "../scripts/site/util.js";
 
@@ -130,6 +130,15 @@ describe("site: the browser bundle", () => {
     // the IIFE's own directive), then the IIFE; no module syntax
     expect(fresh).toMatch(/^\/\*[^\n]*\*\/\n"use strict";\(\(\)=>\{(?!"use strict")/);
     expect(fresh).not.toMatch(/(^|[;}])\s*(import|export)\b/m);
+  });
+
+  test("site/assets/site.min.css is a fresh minified build of site.css (run `bun run build:site`)", async () => {
+    const committed = readFileSync(join(site, "assets", "site.min.css"), "utf8");
+    const fresh = await buildSiteCss();
+    expect(committed === fresh).toBe(true);
+    // the page loads the minified stylesheet, never the source beside it
+    expect(html).toContain('<link rel="stylesheet" href="assets/site.min.css">');
+    expect(html).not.toContain('href="assets/site.css"');
   });
 
   test("runs the library with browser globals only", async () => {
@@ -645,13 +654,58 @@ describe("site: the page", () => {
     expect(page).toContain('id="como"');
     expect(page.match(/[^<>]{0,40}feynman[^<>]{0,40}/gi)).toBeNull();
   });
+
+  test("copy buttons use declarative invoker commands, distinct bilingual names and external status regions", async () => {
+    const all = await elements(html);
+    const copyButtons = all.filter(
+      (el) => el.tag === "button" && el.attrs.get("command") === "--copy",
+    );
+    expect(copyButtons.length).toBe(4);
+    const targets = new Set(copyButtons.map((el) => el.attrs.get("commandfor")));
+    expect(targets.size).toBe(4);
+    const ids = new Set(all.flatMap((el) => el.attrs.get("id") ?? []));
+    for (const target of targets) expect(ids.has(target ?? "")).toBe(true);
+    const ptNames = new Set(copyButtons.map((el) => el.attrs.get("data-label-pt")));
+    const enNames = new Set(copyButtons.map((el) => el.attrs.get("data-label-en")));
+    expect(ptNames.size).toBe(4);
+    expect(enNames.size).toBe(4);
+    for (const btn of copyButtons) {
+      expect(btn.attrs.get("aria-label")).toBe(btn.attrs.get("data-label-pt"));
+      expect(btn.attrs.get("data-label-pt")).toMatch(/^Copiar /);
+      expect(btn.attrs.get("data-label-en")).toMatch(/^Copy /);
+      const statusSibling = all.find(
+        (el) =>
+          el.parent === btn.parent && el.index > btn.index && el.attrs.get("role") === "status",
+      );
+      expect(statusSibling).toBeDefined();
+    }
+    const mainEl = all.find((el) => el.tag === "main");
+    expect(mainEl?.attrs.get("id")).toBe("main");
+    expect(mainEl?.attrs.get("tabindex")).toBe("-1");
+  });
+
+  test("stylesheet normalizes fallback font metrics and defers only below-the-fold sections", () => {
+    const css = readFileSync(join(site, "assets", "site.css"), "utf8");
+    expect(css).toMatch(/html\s*\{[^}]*font-size-adjust:\s*from-font/);
+    expect(css).toMatch(/code,\s*pre,\s*\.num\s*\{[^}]*font-size-adjust:\s*from-font/);
+    // Above-the-fold hero must never defer rendering.
+    expect(css).not.toMatch(/#teste\s*\{[^}]*content-visibility:\s*auto/);
+    for (const sel of ["#medido", "#caixa", "#perguntas", ".foot"]) {
+      const escaped = sel.replace(".", "\\.");
+      expect(css).toMatch(
+        new RegExp(
+          `${escaped}\\s*\\{[^}]*content-visibility:\\s*auto;[^}]*contain-intrinsic-size:\\s*auto none auto`,
+        ),
+      );
+    }
+  });
 });
 
 describe("site: first-load bytes", () => {
   // What a first visit fetches from site/ before any interaction: the page, its stylesheet, its
   // scripts, the preloaded fonts and the icon (the video poster comes from gh-pages). GitHub Pages
-  // sends text gzipped and woff2 as it is. Measured at 124,300; the budget allows about 5% more.
-  const BUDGET = 130_500;
+  // sends text gzipped and woff2 as it is. Measured at 124,200; the budget allows about 5% more.
+  const BUDGET = 130_410;
 
   async function firstLoad(read: (path: string) => Uint8Array<ArrayBuffer>) {
     const page = new TextDecoder().decode(read("index.html"));
@@ -682,7 +736,7 @@ describe("site: first-load bytes", () => {
       "assets/fonts/instrument-sans-latin.woff2",
       "assets/fonts/martian-mono-latin.woff2",
       "assets/relembra.js",
-      "assets/site.css",
+      "assets/site.min.css",
       "assets/site.min.js",
       "index.html",
     ]);
