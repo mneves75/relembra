@@ -8,12 +8,15 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  compactProgram,
   createCheckedWindowsStore,
   createStoreUnderLock,
+  readWindowsChain,
   requestJson,
   storeFolderSddl,
   storeLockName,
   storeLockSddl,
+  WINDOWS_SECURITY_ENCODED_PROGRAM,
   WINDOWS_SECURITY_PROGRAM,
 } from "../src/sqlite/windows-security.js";
 
@@ -122,15 +125,39 @@ describe("the request PowerShell reads from stdin", () => {
       expect("chain" in parsed).toBe(false);
     },
   );
+  test.skipIf(process.platform === "win32")(
+    "passes -EncodedCommand under CreateProcessW limit (<28,000 chars, total argv <28,500)",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "relembra-ps-"));
+      dirs.push(dir);
+      const argvFile = join(dir, "argv.txt");
+      const shell = join(dir, "powershell");
+      writeFileSync(shell, `#!/bin/sh\nprintf '%s\\n' "$@" > '${argvFile}'\nprintf '[]'\n`);
+      chmodSync(shell, 0o700);
+      readWindowsChain(shell, []);
+      const argv = readFileSync(argvFile, "utf8").trimEnd().split("\n");
+      const encIndex = argv.indexOf("-EncodedCommand");
+      expect(encIndex).toBeGreaterThanOrEqual(0);
+      const encoded = argv[encIndex + 1] ?? "";
+      expect(encoded).toBe(WINDOWS_SECURITY_ENCODED_PROGRAM);
+      expect(encoded.length).toBeLessThan(28_000);
+      expect(Buffer.from(encoded, "base64").toString("utf16le")).toBe(
+        compactProgram(WINDOWS_SECURITY_PROGRAM),
+      );
+      const totalArgvLen = argv.join(" ").length;
+      expect(totalArgvLen).toBeLessThan(28_500);
+    },
+  );
 });
 
 describe("PowerShell security program invariants", () => {
   test("avoids PowerShell utility cmdlets and Get-Acl, and includes every SDDL token", () => {
     expect(WINDOWS_SECURITY_PROGRAM).not.toMatch(
-      /\b(ConvertFrom-Json|ConvertTo-Json|New-Object|Get-Acl)\b/,
+      /\b(ConvertFrom-Json|ConvertTo-Json|New-Object|Get-Acl|Invoke-Expression)\b/,
     );
-    expect(WINDOWS_SECURITY_PROGRAM).toContain("Confirm-ChainFolder");
-    expect(WINDOWS_SECURITY_PROGRAM).toContain("New-PrivateStore");
+    expect(WINDOWS_SECURITY_PROGRAM).toContain("function CC(");
+    expect(WINDOWS_SECURITY_PROGRAM).toContain("function NP(");
+    expect(WINDOWS_SECURITY_ENCODED_PROGRAM.length).toBeLessThan(25_500);
     for (const alias of [
       "AC",
       "AN",
@@ -160,7 +187,7 @@ describe("PowerShell security program invariants", () => {
       "WD",
       "WR",
     ]) {
-      expect(WINDOWS_SECURITY_PROGRAM).toContain(`$ALIASES['${alias}']`);
+      expect(WINDOWS_SECURITY_PROGRAM).toContain(`${alias}=`);
     }
     for (const right of [
       "GA",
@@ -189,13 +216,13 @@ describe("PowerShell security program invariants", () => {
       "LO",
       "CR",
     ]) {
-      expect(WINDOWS_SECURITY_PROGRAM).toContain(`$RIGHTS['${right}']`);
+      expect(WINDOWS_SECURITY_PROGRAM).toContain(`${right}=`);
     }
     for (const flag of ["OI", "CI", "NP", "IO", "ID", "SA", "FA", "TP", "CR"]) {
-      expect(WINDOWS_SECURITY_PROGRAM).toContain(`'${flag}'`);
+      expect(WINDOWS_SECURITY_PROGRAM).toContain(flag);
     }
     for (const aceType of ["A", "XA", "OA", "ZA", "D", "XD", "OD"]) {
-      expect(WINDOWS_SECURITY_PROGRAM).toContain(`'${aceType}'`);
+      expect(WINDOWS_SECURITY_PROGRAM).toContain(aceType);
     }
   });
 });

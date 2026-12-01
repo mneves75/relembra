@@ -7,418 +7,191 @@ import type { ChainFolder } from "./windows-acl.js";
  * named mutex serialises the creators of one store, so two first opens both succeed.
  */
 const PROGRAM = String.raw`
-$ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
-[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 [void][Reflection.Assembly]::Load('System.Web.Extensions, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35')
-$serializer = [System.Web.Script.Serialization.JavaScriptSerializer]::new()
-$ALIASES = [hashtable]::new([StringComparer]::Ordinal)
-$ALIASES['AC'] = 'S-1-15-2-1'
-$ALIASES['AN'] = 'S-1-5-7'
-$ALIASES['AO'] = 'S-1-5-32-548'
-$ALIASES['AU'] = 'S-1-5-11'
-$ALIASES['BA'] = 'S-1-5-32-544'
-$ALIASES['BG'] = 'S-1-5-32-546'
-$ALIASES['BO'] = 'S-1-5-32-551'
-$ALIASES['BU'] = 'S-1-5-32-545'
-$ALIASES['CG'] = 'S-1-3-1'
-$ALIASES['CO'] = 'S-1-3-0'
-$ALIASES['ED'] = 'S-1-5-9'
-$ALIASES['IU'] = 'S-1-5-4'
-$ALIASES['LS'] = 'S-1-5-19'
-$ALIASES['NO'] = 'S-1-5-32-556'
-$ALIASES['NS'] = 'S-1-5-20'
-$ALIASES['NU'] = 'S-1-5-2'
-$ALIASES['OW'] = 'S-1-3-4'
-$ALIASES['PS'] = 'S-1-5-10'
-$ALIASES['PU'] = 'S-1-5-32-547'
-$ALIASES['RC'] = 'S-1-5-12'
-$ALIASES['RD'] = 'S-1-5-32-555'
-$ALIASES['RU'] = 'S-1-5-32-554'
-$ALIASES['SO'] = 'S-1-5-32-549'
-$ALIASES['SU'] = 'S-1-5-6'
-$ALIASES['SY'] = 'S-1-5-18'
-$ALIASES['WD'] = 'S-1-1-0'
-$ALIASES['WR'] = 'S-1-5-33'
-
-$RIGHTS = [hashtable]::new([StringComparer]::Ordinal)
-$RIGHTS['GA'] = [int64]0x10000000
-$RIGHTS['GX'] = [int64]0x20000000
-$RIGHTS['GW'] = [int64]0x40000000
-$RIGHTS['GR'] = ([int64]1 -shl 31)
-$RIGHTS['RC'] = [int64]0x20000
-$RIGHTS['SD'] = [int64]0x10000
-$RIGHTS['WD'] = [int64]0x40000
-$RIGHTS['WO'] = [int64]0x80000
-$RIGHTS['FA'] = [int64]0x1f01ff
-$RIGHTS['FR'] = [int64]0x120089
-$RIGHTS['FW'] = [int64]0x120116
-$RIGHTS['FX'] = [int64]0x1200a0
-$RIGHTS['KA'] = [int64]0xf003f
-$RIGHTS['KR'] = [int64]0x20019
-$RIGHTS['KW'] = [int64]0x20006
-$RIGHTS['KX'] = [int64]0x20019
-$RIGHTS['CC'] = [int64]0x1
-$RIGHTS['DC'] = [int64]0x2
-$RIGHTS['LC'] = [int64]0x4
-$RIGHTS['SW'] = [int64]0x8
-$RIGHTS['RP'] = [int64]0x10
-$RIGHTS['WP'] = [int64]0x20
-$RIGHTS['DT'] = [int64]0x40
-$RIGHTS['LO'] = [int64]0x80
-$RIGHTS['CR'] = [int64]0x100
-
-$FLAGS = [hashtable]::new([StringComparer]::Ordinal)
-foreach ($f in @('OI', 'CI', 'NP', 'IO', 'ID', 'SA', 'FA', 'TP', 'CR')) { $FLAGS[$f] = $true }
-$ALLOW_TYPES = [hashtable]::new([StringComparer]::Ordinal)
-foreach ($t in @('A', 'XA', 'OA', 'ZA')) { $ALLOW_TYPES[$t] = $true }
-$DENY_TYPES = [hashtable]::new([StringComparer]::Ordinal)
-foreach ($t in @('D', 'XD', 'OD')) { $DENY_TYPES[$t] = $true }
-$CALLBACK_TYPES = [hashtable]::new([StringComparer]::Ordinal)
-foreach ($t in @('XA', 'XD', 'ZA')) { $CALLBACK_TYPES[$t] = $true }
-
-$WRITE_ATTRIBUTES = [int64]0x100
-$DELETE = [int64]0x10000
-$WRITE_DAC = [int64]0x40000
-$WRITE_OWNER = [int64]0x80000
-$DELETE_CHILD = [int64]0x40
-$ADD_SUBDIRECTORY = [int64]0x4
-$GENERIC_ALL = [int64]0x10000000
-$GENERIC_WRITE = [int64]0x40000000
-$READ_EXECUTE = [int64]0x1200a9 -bor ([int64]1 -shl 31) -bor [int64]0x20000000
-$NOT_READ_EXECUTE = [int64]4294967295 -bxor $READ_EXECUTE
-
-function New-TrustedSet([string] $userSid) {
-  $trusted = [hashtable]::new([StringComparer]::Ordinal)
-  $trusted[$userSid] = $true
-  $trusted['S-1-5-18'] = $true
-  $trusted['S-1-5-32-544'] = $true
-  $trusted['S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'] = $true
-  $trusted['S-1-3-0'] = $true
-  if ([regex]::IsMatch($userSid, '\AS-1-5-21-[0-9-]+-500\z')) { $trusted['LA'] = $true }
-  $trusted
+$ser=[Web.Script.Serialization.JavaScriptSerializer]::new()
+$ACS=[Security.AccessControl.AccessControlSections]
+$SI=[Security.Principal.SecurityIdentifier]
+$FA=[IO.FileAttributes]
+$D=[IO.Directory];$F=[IO.File]
+function H(){[hashtable]::new([StringComparer]::Ordinal)}
+function S([string]$c){$h=H;foreach($k in $c.Split(',')){$h[$k]=$true};$h}
+function RM([string]$s,[string]$p){[regex]::IsMatch($s,$p)}
+$AL=H;foreach($p in 'AC=15-2-1,AN=5-7,AO=5-32-548,AU=5-11,BA=5-32-544,BG=5-32-546,BO=5-32-551,BU=5-32-545,CG=3-1,CO=3-0,ED=5-9,IU=5-4,LS=5-19,NO=5-32-556,NS=5-20,NU=5-2,OW=3-4,PS=5-10,PU=5-32-547,RC=5-12,RD=5-32-555,RU=5-32-554,SO=5-32-549,SU=5-6,SY=5-18,WD=1-0,WR=5-33'.Split(',')){$k,$v=$p.Split('=');$AL[$k]="S-1-$v"}
+$RT=H;foreach($p in 'GA=10000000,GX=20000000,GW=40000000,GR=80000000,RC=20000,SD=10000,WD=40000,WO=80000,FA=1f01ff,FR=120089,FW=120116,FX=1200a0,KA=f003f,KR=20019,KW=20006,KX=20019,CC=1,DC=2,LC=4,SW=8,RP=10,WP=20,DT=40,LO=80,CR=100'.Split(',')){$k,$v=$p.Split('=');$RT[$k]=[int64]([Convert]::ToUInt32($v,16))}
+$FL=S 'OI,CI,NP,IO,ID,SA,FA,TP,CR'
+$AT=S 'A,XA,OA,ZA'
+$DT=S 'D,XD,OD'
+$CT=S 'XA,XD,ZA'
+$NRE=[int64]4294967295 -bxor ([int64]0x1200a9 -bor ([int64]1 -shl 31) -bor [int64]0x20000000)
+function TR([string]$u){
+$t=H;foreach($k in @($u,'S-1-5-18','S-1-5-32-544','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464','S-1-3-0')){$t[$k]=$true}
+if(RM $u '\AS-1-5-21-[0-9-]+-500\z'){$t['LA']=$true}
+$t
 }
-function Parse-Rights([string] $rights, [string] $text) {
-  if ([regex]::IsMatch($rights, '\A0x[0-9a-fA-F]+\z')) {
-    $hex = $rights.Substring(2)
-    if ($hex.Length -gt 8) { $hex = $hex.Substring($hex.Length - 8) }
-    return [int64]([Convert]::ToUInt32($hex, 16))
-  }
-  if ($rights.Length -eq 0 -or ($rights.Length % 2) -ne 0) {
-    throw "unknown access rights: ($text)"
-  }
-  $mask = [int64]0
-  for ($i = 0; $i -lt $rights.Length; $i += 2) {
-    $letter = $rights.Substring($i, 2)
-    if (-not $RIGHTS.ContainsKey($letter)) {
-      throw "unknown access right $($letter): ($text)"
-    }
-    $mask = $mask -bor $RIGHTS[$letter]
-  }
-  $mask
+function PR([string]$r,[string]$x){
+if(RM $r '\A0x[0-9a-fA-F]+\z'){$h=$r.Substring(2);if($h.Length -gt 8){$h=$h.Substring($h.Length-8)};return [int64]([Convert]::ToUInt32($h,16))}
+if($r.Length -eq 0 -or ($r.Length%2) -ne 0){throw "unknown access rights: ($x)"}
+$m=[int64]0;for($i=0;$i -lt $r.Length;$i+=2){$l=$r.Substring($i,2);if(-not $RT.ContainsKey($l)){throw "unknown access right $($l): ($x)"};$m=$m -bor $RT[$l]};$m
 }
-function Parse-Ace([string] $text) {
-  $fields = $text.Split([char]';')
-  $type = if ($fields.Length -gt 0) { $fields[0] } else { '' }
-  $flags = if ($fields.Length -gt 1) { $fields[1] } else { '' }
-  $rights = if ($fields.Length -gt 2) { $fields[2] } else { '' }
-  $objectGuid = if ($fields.Length -gt 3) { $fields[3] } else { '' }
-  $inheritGuid = if ($fields.Length -gt 4) { $fields[4] } else { '' }
-  $sid = if ($fields.Length -gt 5) { $fields[5] } else { '' }
-  $allow = $ALLOW_TYPES.ContainsKey($type)
-  if (-not $allow -and -not $DENY_TYPES.ContainsKey($type)) {
-    throw "unknown access entry type: ($text)"
-  }
-  $condition = if ($fields.Length -gt 6) { [string]::Join(';', $fields, 6, $fields.Length - 6) } else { '' }
-  $conditionOk = if ($CALLBACK_TYPES.ContainsKey($type)) {
-    ($fields.Length -eq 6) -or ($condition.StartsWith('(') -and $condition.EndsWith(')'))
-  } else {
-    $fields.Length -eq 6
-  }
-  if ($fields.Length -lt 6 -or -not $conditionOk) {
-    throw "malformed access entry: ($text)"
-  }
-  foreach ($guid in @($objectGuid, $inheritGuid)) {
-    if ($guid -cne '' -and -not [regex]::IsMatch($guid, '\A[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\z')) {
-      throw "malformed GUID in access entry: ($text)"
-    }
-  }
-  if (($flags.Length % 2) -ne 0) { throw "unknown access entry flags: ($text)" }
-  $inheritOnly = $false
-  $containerInherit = $false
-  for ($i = 0; $i -lt $flags.Length; $i += 2) {
-    $flag = $flags.Substring($i, 2)
-    if (-not $FLAGS.ContainsKey($flag)) { throw "unknown access entry flags: ($text)" }
-    if ($flag -ceq 'IO') { $inheritOnly = $true }
-    elseif ($flag -ceq 'CI') { $containerInherit = $true }
-  }
-  if (-not [regex]::IsMatch($sid, '\A(?:S-1-[0-9-]+|[A-Z]{2})\z')) {
-    throw "unknown SID in access entry: ($text)"
-  }
-  if ($ALIASES.ContainsKey($sid)) { $sid = $ALIASES[$sid] }
-  @{
-    allow = $allow
-    inheritOnly = $inheritOnly
-    containerInherit = $containerInherit
-    mask = Parse-Rights $rights $text
-    sid = $sid
-  }
+function PA([string]$x){
+$f=$x.Split([char]';');$tp,$fl,$r,$og,$ig,$s,$_=@($f)+@('','','','','','')
+$aw=$AT.ContainsKey($tp)
+if(-not $aw -and -not $DT.ContainsKey($tp)){throw "unknown access entry type: ($x)"}
+$c=if($f.Length -gt 6){[string]::Join(';',$f,6,$f.Length-6)}else{''}
+$ok=if($CT.ContainsKey($tp)){($f.Length -eq 6) -or ($c.StartsWith('(') -and $c.EndsWith(')'))}else{$f.Length -eq 6}
+if($f.Length -lt 6 -or -not $ok){throw "malformed access entry: ($x)"}
+foreach($g in @($og,$ig)){if($g -cne '' -and -not (RM $g '\A[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\z')){throw "malformed GUID in access entry: ($x)"}}
+if(($fl.Length%2) -ne 0){throw "unknown access entry flags: ($x)"}
+$io=$false;$ci=$false
+for($i=0;$i -lt $fl.Length;$i+=2){$fg=$fl.Substring($i,2);if(-not $FL.ContainsKey($fg)){throw "unknown access entry flags: ($x)"};if($fg -ceq 'IO'){$io=$true}elseif($fg -ceq 'CI'){$ci=$true}}
+if(-not (RM $s '\A(?:S-1-[0-9-]+|[A-Z]{2})\z')){throw "unknown SID in access entry: ($x)"}
+if($AL.ContainsKey($s)){$s=$AL[$s]}
+@{aw=$aw;io=$io;ci=$ci;m=PR $r $x;s=$s}
 }
-function Parse-Dacl([string] $sddl) {
-  $match = [regex]::Match($sddl.Trim(), '(?s)\AD:((?:P|AI|AR|NO_ACCESS_CONTROL)*)(.*)\z')
-  if (-not $match.Success) { throw "not an SDDL access list: $sddl" }
-  $controlFlags = $match.Groups[1].Value
-  $rest = $match.Groups[2].Value
-  if ($controlFlags.Contains('NO_ACCESS_CONTROL')) {
-    return @{ isNull = $true; aces = $null }
-  }
-  $aces = [System.Collections.Generic.List[object]]::new()
-  $index = 0
-  while ($index -lt $rest.Length) {
-    if ($rest[$index] -cne '(') {
-      throw "unexpected text in access list: $($rest.Substring($index))"
-    }
-    $depth = 0
-    $quoted = $false
-    $end = $index
-    for (; $end -lt $rest.Length; $end++) {
-      $char = $rest[$end]
-      if ($char -ceq '"') { $quoted = -not $quoted }
-      elseif ($quoted) { continue }
-      elseif ($char -ceq '(') { $depth++ }
-      elseif ($char -ceq ')') {
-        $depth--
-        if ($depth -eq 0) { break }
-      }
-    }
-    if ($depth -ne 0 -or $quoted) {
-      throw "unclosed entry in access list: $($rest.Substring($index))"
-    }
-    $aces.Add((Parse-Ace $rest.Substring($index + 1, $end - $index - 1)))
-    $index = $end + 1
-  }
-  @{ isNull = $false; aces = $aces }
+function PD([string]$sd){
+$m=[regex]::Match($sd.Trim(),'(?s)\AD:((?:P|AI|AR|NO_ACCESS_CONTROL)*)(.*)\z')
+if(-not $m.Success){throw "not an SDDL access list: $sd"}
+$cf=$m.Groups[1].Value;$rs=$m.Groups[2].Value
+if($cf.Contains('NO_ACCESS_CONTROL')){return @{a=$null}}
+$ac=[Collections.Generic.List[object]]::new();$i=0
+while($i -lt $rs.Length){
+if($rs[$i] -cne '('){throw "unexpected text in access list: $($rs.Substring($i))"}
+$d=0;$qu=$false;$e=$i
+for(;$e -lt $rs.Length;$e++){$ch=$rs[$e];if($ch -ceq '"'){$qu=-not $qu}elseif($qu){continue}elseif($ch -ceq '('){$d++}elseif($ch -ceq ')'){$d--;if($d -eq 0){break}}}
+if($d -ne 0 -or $qu){throw "unclosed entry in access list: $($rs.Substring($i))"}
+$ac.Add((PA $rs.Substring($i+1,$e-$i-1)));$i=$e+1
 }
-function Confirm-ChainFolder($folder, [bool] $holdsStoreFolder, [hashtable] $trusted) {
-  $ownerSid = [string]$folder.ownerSid
-  if (-not [regex]::IsMatch($ownerSid, '\AS-1-[0-9]+(?:-[0-9]+)+\z') -or $ownerSid -ceq 'S-1-3-0') {
-    throw "$($folder.path) has an unverifiable owner"
-  }
-  if (-not $trusted.ContainsKey($ownerSid)) {
-    throw "$($folder.path) is owned by another account ($ownerSid)"
-  }
-  $parsed = Parse-Dacl ([string]$folder.dacl)
-  $aces = if ($parsed.isNull) {
-    @(@{ allow = $true; inheritOnly = $false; containerInherit = $true; mask = [int64]0x1f01ff; sid = 'S-1-1-0' })
-  } else {
-    $parsed.aces
-  }
-  foreach ($ace in $aces) {
-    if (-not $ace.allow -or $trusted.ContainsKey($ace.sid)) { continue }
-    $own = if ($ace.inheritOnly) { [int64]0 } else { $ace.mask }
-    if (($own -band ($DELETE -bor $WRITE_DAC -bor $WRITE_OWNER -bor $GENERIC_ALL)) -ne 0) {
-      throw "$($folder.path) lets another account ($($ace.sid)) rename, delete or re-permission it"
-    }
-    if (($own -band ($WRITE_ATTRIBUTES -bor $GENERIC_WRITE)) -ne 0) {
-      throw "$($folder.path) lets another account ($($ace.sid)) change its attributes or turn it into a reparse point"
-    }
-    if (($own -band $DELETE_CHILD) -ne 0) {
-      throw "$($folder.path) lets another account ($($ace.sid)) rename or delete the folders in it"
-    }
-    if (-not $holdsStoreFolder) { continue }
-    if (($own -band $ADD_SUBDIRECTORY) -ne 0) {
-      throw "$($folder.path) lets another account ($($ace.sid)) create the store folder first"
-    }
-    if ($ace.containerInherit -and (($ace.mask -band $NOT_READ_EXECUTE) -ne 0)) {
-      throw "$($folder.path) lets another account ($($ace.sid)) open the new store folder before its ACL is set"
-    }
-    if (($own -band $NOT_READ_EXECUTE) -ne 0) {
-      throw "$($folder.path) lets another account ($($ace.sid)) write to it, and so turn it into a reparse point"
-    }
-  }
+@{a=$ac}
 }
-function Read-Folder([string] $path) {
-  $attributes = [IO.File]::GetAttributes($path)
-  if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "$path is a link or reparse point" }
-  if (($attributes -band [IO.FileAttributes]::Directory) -eq 0) { throw "$path is not a directory" }
-  $sections = [Security.AccessControl.AccessControlSections]::Owner -bor [Security.AccessControl.AccessControlSections]::Access
-  $acl = [IO.Directory]::GetAccessControl($path, $sections)
-  $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier])
-  @{
-    path = $path
-    ownerSid = if ($null -ne $owner) { $owner.Value } else { '' }
-    dacl = $acl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)
-  }
+function LA($p,$s,$w){throw "$p lets another account ($s) $w"}
+function CC($fl,[bool]$hl,[hashtable]$tr){
+$o=[string]$fl.ownerSid;$p=$fl.path
+if(-not (RM $o '\AS-1-[0-9]+(?:-[0-9]+)+\z') -or $o -ceq 'S-1-3-0'){throw "$p has an unverifiable owner"}
+if(-not $tr.ContainsKey($o)){throw "$p is owned by another account ($o)"}
+$pd=PD ([string]$fl.dacl)
+if($null -eq $pd.a){if(-not $tr.ContainsKey('S-1-1-0')){LA $p 'S-1-1-0' 'rename, delete or re-permission it'};return}
+foreach($a in $pd.a){
+if(-not $a.aw -or $tr.ContainsKey($a.s)){continue}
+$w=if($a.io){[int64]0}else{$a.m};$s=$a.s
+if($w -band 0x100d0000){LA $p $s 'rename, delete or re-permission it'}
+if($w -band 0x40000100){LA $p $s 'change its attributes or turn it into a reparse point'}
+if($w -band 0x40){LA $p $s 'rename or delete the folders in it'}
+if(-not $hl){continue}
+if($w -band 0x4){LA $p $s 'create the store folder first'}
+if($a.ci -and ($a.m -band $NRE)){LA $p $s 'open the new store folder before its ACL is set'}
+if($w -band $NRE){LA $p $s 'write to it, and so turn it into a reparse point'}
 }
-function Test-Entry([string] $path) {
-  [IO.Directory]::Exists($path) -or [IO.File]::Exists($path)
 }
-# Exactly one full-control allow per account, nothing else: a folder's own entries, a file's
-# inherited ones. A folder is owned by the user, whose SID its descriptor names; a file by the
-# token's default owner, which is Administrators for an administrator, so any of the accounts.
-function Confirm-Rules($acl, [string] $what, [string[]] $owners) {
-  $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
-  if ($owners -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -or $rules.Count -ne $request.accounts.Count) {
-    throw "$what is not private"
-  }
-  $seen = @{}
-  foreach ($rule in $rules) {
-    $sid = $rule.IdentityReference.Value
-    if ($request.accounts -notcontains $sid -or $seen.ContainsKey($sid) -or
-        $rule.AccessControlType -ne 'Allow' -or
-        $rule.FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl) {
-      throw "$what has unexpected access rules"
-    }
-    $seen[$sid] = $true
-  }
-  $rules
+function RF([string]$p){
+$a=$F::GetAttributes($p)
+if(($a -band $FA::ReparsePoint) -ne 0){throw "$p is a link or reparse point"}
+if(($a -band $FA::Directory) -eq 0){throw "$p is not a directory"}
+$acl=$D::GetAccessControl($p,($ACS::Owner -bor $ACS::Access))
+$o=$acl.GetOwner($SI)
+@{path=$p;ownerSid=if($null -ne $o){$o.Value}else{''};dacl=$acl.GetSecurityDescriptorSddlForm($ACS::Access)}
 }
-# With $model, the folder must also carry the auto-inherit model (AI), under which the files made
-# in it carry its grants as inherited entries.
-function Confirm-Folder([string] $path, [bool] $model) {
-  $folder = Read-Folder $path
-  $acl = [IO.Directory]::GetAccessControl($path)
-  if (-not $acl.AreAccessRulesProtected) { throw "$path was not created private" }
-  foreach ($rule in (Confirm-Rules $acl $path @($request.ownerSid))) {
-    if ($rule.IsInherited -or
-        $rule.InheritanceFlags -ne ([Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit) -or
-        $rule.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None) {
-      throw "$path has unexpected access rules"
-    }
-  }
-  if ($model -and -not $folder.dacl.StartsWith('D:PAI')) { throw "$path did not take the auto-inherit model" }
+function TE([string]$p){$D::Exists($p) -or $F::Exists($p)}
+function AR($a){@($a.GetAccessRules($true,$true,$SI))}
+function CR($acl,[string]$w,[string[]]$ow){
+$rs=AR $acl
+if($ow -notcontains $acl.GetOwner($SI).Value -or $rs.Count -ne $qa.Count){throw "$w is not private"}
+$sn=@{}
+foreach($r in $rs){
+$s=$r.IdentityReference.Value
+if($qa -notcontains $s -or $sn.ContainsKey($s) -or $r.AccessControlType -ne 'Allow' -or [int]$r.FileSystemRights -ne 0x1f01ff){throw "$w has unexpected access rules"}
+$sn[$s]=$true
 }
-function Confirm-File([string] $path) {
-  $attributes = [IO.File]::GetAttributes($path)
-  if (($attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory)) -ne 0) { throw "$path is not a regular file" }
-  [void](Confirm-Rules ([IO.File]::GetAccessControl($path)) $path $request.accounts)
+$rs
 }
-# The lock is ours only when its owner and every grant are: a squatted name is refused, never
-# re-permissioned.
-function Confirm-Lock($lock) {
-  $acl = $lock.GetAccessControl()
-  if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $request.ownerSid) { throw 'the store creation lock is owned by another account' }
-  $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
-  if ($rules.Count -ne $request.accounts.Count) { throw 'the store creation lock grants another account access' }
-  foreach ($rule in $rules) {
-    if ($request.accounts -notcontains $rule.IdentityReference.Value -or $rule.AccessControlType -ne 'Allow' -or
-        $rule.MutexRights -ne [System.Security.AccessControl.MutexRights]::FullControl) {
-      throw 'the store creation lock grants another account access'
-    }
-  }
+function CF([string]$p,[bool]$md){
+$f=RF $p;$acl=$D::GetAccessControl($p)
+if(-not $acl.AreAccessRulesProtected){throw "$p was not created private"}
+foreach($r in (CR $acl $p @($qo))){
+if($r.IsInherited -or [int]$r.InheritanceFlags -ne 3 -or [int]$r.PropagationFlags -ne 0){throw "$p has unexpected access rules"}
 }
-function New-PrivateStore($request) {
-  if ($request.paths.Count -eq 0) { throw 'no store folder to create' }
-  foreach ($path in $request.paths) {
-    if (Test-Entry $path) { throw "$path already exists; a new Windows store requires a new folder" }
-  }
-  # What this run made is removed when a later step fails, so a retry finds the leaf absent;
-  # nothing that existed before is ever removed.
-  $created = @()
-  $fileCreated = $false
-  try {
-    foreach ($path in $request.paths) {
-      # A fresh descriptor per call: Persist clears what a reused one would apply again.
-      $security = [Security.AccessControl.DirectorySecurity]::new()
-      $security.SetSecurityDescriptorSddlForm($request.sddl)
-      [void][IO.Directory]::CreateDirectory($path, $security)
-      $created += $path
-      Confirm-Folder $path $false
-      # Files made in the folder carry its grants as inherited entries only under the
-      # auto-inherit model (AI). Creation may hand the kernel a descriptor without it; setting
-      # the same descriptor again goes through SetNamedSecurityInfo, which adopts the model.
-      if (-not (Read-Folder $path).dacl.StartsWith('D:PAI')) {
-        $again = [Security.AccessControl.DirectorySecurity]::new()
-        $again.SetSecurityDescriptorSddlForm($request.sddl)
-        [IO.Directory]::SetAccessControl($path, $again)
-      }
-      Confirm-Folder $path $true
-    }
-    # The deepest existing ancestor was empty until the first folder was made in it: had it
-    # become a junction after the re-read above, the folders now lie elsewhere. Read-Folder
-    # refuses a reparse point; once it holds a folder it can no longer become one.
-    [void](Read-Folder ([IO.Path]::GetDirectoryName($request.paths[0])))
-    foreach ($sidecar in $request.sidecars) {
-      if (Test-Entry $sidecar) { throw "$sidecar exists without its store; no store is created beside it" }
-    }
-    [IO.FileStream]::new($request.store, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None).Dispose()
-    $fileCreated = $true
-    Confirm-File $request.store
-  } catch {
-    $failure = $_.Exception
-    if ($fileCreated) { try { [IO.File]::Delete($request.store) } catch { } }
-    for ($i = $created.Count - 1; $i -ge 0; $i--) { try { [IO.Directory]::Delete($created[$i]) } catch { } }
-    throw $failure
-  }
-  'created'
+if($md -and -not $f.dacl.StartsWith('D:PAI')){throw "$p did not take the auto-inherit model"}
 }
-try {
-  $request = $serializer.DeserializeObject([Console]::In.ReadToEnd())
-  if ($request.mode -eq 'read') {
-    $result = @(foreach ($path in $request.paths) { Read-Folder $path })
-    [Console]::Write($serializer.Serialize([object[]]$result))
-  } elseif ($request.mode -eq 'check-chain') {
-    $results = @(foreach ($item in $request.cases) {
-      $trusted = New-TrustedSet ([string]$item.userSid)
-      $refusal = $null
-      try {
-        $count = $item.chain.Count
-        for ($i = 0; $i -lt $count; $i++) {
-          Confirm-ChainFolder $item.chain[$i] ([bool]$item.chain[$i].holdsStoreFolder) $trusted
-        }
-      } catch {
-        $refusal = $_.Exception.Message
-      }
-      $refusal
-    })
-    [Console]::Write($serializer.Serialize([object[]]$results))
-  } elseif ($request.mode -eq 'create' -or $request.mode -eq 'create-checked') {
-    if ($request.lockName -notmatch '^Global\\relembra-[0-9a-f]{64}$') { throw 'invalid store creation lock name' }
-    $lockSecurity = [System.Security.AccessControl.MutexSecurity]::new()
-    $lockSecurity.SetSecurityDescriptorSddlForm($request.lockSddl)
-    $createdNew = $false
-    $lock = [System.Threading.Mutex]::new($false, $request.lockName, [ref] $createdNew, $lockSecurity)
-    $held = $false
-    try {
-      Confirm-Lock $lock
-      try { $held = $lock.WaitOne(10000) } catch [System.Threading.AbandonedMutexException] { $held = $true }
-      if (-not $held) { throw 'another process is still creating the store folder' }
-      if (Test-Entry $request.store) {
-        # Another creator finished under this lock: its folder must be exactly what this one would
-        # have made, model included. An abandoned lock never adopts an unfinished folder: the
-        # store is absent then.
-        Confirm-File $request.store
-        Confirm-Folder $request.folder $true
-        $result = 'exists'
-      } else {
-        if ($request.mode -eq 'create') {
-          foreach ($expected in $request.chain) {
-            $actual = Read-Folder $expected.path
-            if ($actual.ownerSid -ne $expected.ownerSid -or $actual.dacl -cne $expected.dacl) {
-              throw 'the store folder ancestry changed during verification'
-            }
-          }
-        } else {
-          $trusted = New-TrustedSet $request.ownerSid
-          $existingCount = $request.existing.Count
-          for ($i = 0; $i -lt $existingCount; $i++) {
-            $actual = Read-Folder $request.existing[$i]
-            Confirm-ChainFolder $actual ($i -eq ($existingCount - 1)) $trusted
-          }
-        }
-        $result = New-PrivateStore $request
-      }
-    } finally {
-      if ($held) { $lock.ReleaseMutex() }
-      $lock.Dispose()
-    }
-    [Console]::Write($serializer.Serialize($result))
-  } else { throw 'unknown security operation' }
-} catch {
-  [Console]::Error.WriteLine($_.Exception.Message)
-  exit 1
+function CFL([string]$p){
+if(($F::GetAttributes($p) -band ($FA::ReparsePoint -bor $FA::Directory)) -ne 0){throw "$p is not a regular file"}
+[void](CR ($F::GetAccessControl($p)) $p $qa)
+}
+function CL($lk){
+$acl=$lk.GetAccessControl()
+if($acl.GetOwner($SI).Value -ne $qo){throw 'the store creation lock is owned by another account'}
+$rs=AR $acl;$msg='the store creation lock grants another account access'
+if($rs.Count -ne $qa.Count){throw $msg}
+foreach($r in $rs){if($qa -notcontains $r.IdentityReference.Value -or $r.AccessControlType -ne 'Allow' -or [int]$r.MutexRights -ne 0x1f0001){throw $msg}}
+}
+function DS([string]$s){$x=[Security.AccessControl.DirectorySecurity]::new();$x.SetSecurityDescriptorSddlForm($s);$x}
+function NP($rq){
+if($rq.paths.Count -eq 0){throw 'no store folder to create'}
+foreach($p in $rq.paths){if(TE $p){throw "$p already exists; a new Windows store requires a new folder"}}
+$cr=@();$fc=$false
+try{
+foreach($p in $rq.paths){
+[void]$D::CreateDirectory($p,(DS $rq.sddl));$cr+=$p;CF $p $false
+if(-not (RF $p).dacl.StartsWith('D:PAI')){$D::SetAccessControl($p,(DS $rq.sddl))}
+CF $p $true
+}
+[void](RF ([IO.Path]::GetDirectoryName($rq.paths[0])))
+foreach($sc in $rq.sidecars){if(TE $sc){throw "$sc exists without its store; no store is created beside it"}}
+[IO.FileStream]::new($rq.store,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None).Dispose();$fc=$true
+CFL $rq.store
+}catch{
+$fl=$_.Exception
+if($fc){try{$F::Delete($rq.store)}catch{}}
+for($i=$cr.Count-1;$i -ge 0;$i--){try{$D::Delete($cr[$i])}catch{}}
+throw $fl
+}
+'created'
+}
+try{
+$q=$ser.DeserializeObject([Console]::In.ReadToEnd());$m=$q.mode
+if($m -eq 'read'){
+$res=@(foreach($p in $q.paths){RF $p});[Console]::Write($ser.Serialize([object[]]$res))
+}elseif($m -eq 'check-chain'){
+$res=@(foreach($it in $q.cases){$tr=TR ([string]$it.userSid);$rf=$null;try{$c=$it.chain.Count;for($i=0;$i -lt $c;$i++){CC $it.chain[$i] ([bool]$it.chain[$i].holdsStoreFolder) $tr}}catch{$rf=$_.Exception.Message};$rf})
+[Console]::Write($ser.Serialize([object[]]$res))
+}elseif($m -eq 'create' -or $m -eq 'create-checked'){
+$qa=$q.accounts;$qo=$q.ownerSid
+if($q.lockName -notmatch '^Global\\relembra-[0-9a-f]{64}$'){throw 'invalid store creation lock name'}
+$ls=[Security.AccessControl.MutexSecurity]::new();$ls.SetSecurityDescriptorSddlForm($q.lockSddl)
+$cn=$false;$lk=[Threading.Mutex]::new($false,$q.lockName,[ref]$cn,$ls);$hd=$false
+try{
+CL $lk
+try{$hd=$lk.WaitOne(10000)}catch [Threading.AbandonedMutexException]{$hd=$true}
+if(-not $hd){throw 'another process is still creating the store folder'}
+if(TE $q.store){
+CFL $q.store;CF $q.folder $true;$res='exists'
+}else{
+if($m -eq 'create'){
+foreach($ex in $q.chain){$ac=RF $ex.path;if($ac.ownerSid -ne $ex.ownerSid -or $ac.dacl -cne $ex.dacl){throw 'the store folder ancestry changed during verification'}}
+}else{
+$tr=TR $qo;$ec=$q.existing.Count
+for($i=0;$i -lt $ec;$i++){$ac=RF $q.existing[$i];CC $ac ($i -eq ($ec-1)) $tr}
+}
+$res=NP $q
+}
+}finally{if($hd){$lk.ReleaseMutex()};$lk.Dispose()}
+[Console]::Write($ser.Serialize($res))
+}else{throw 'unknown security operation'}
+}catch{
+[Console]::Error.WriteLine($_.Exception.Message);exit 1
 }
 `;
+
+/** Strips indentation, blank lines, and `#` comment lines so `-EncodedCommand` stays well below CreateProcessW's 32,767-char cap. */
+export function compactProgram(source: string): string {
+  return source
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith("#"))
+    .join("\n");
+}
+
+const ENCODED_PROGRAM = Buffer.from(compactProgram(PROGRAM), "utf16le").toString("base64");
 
 /**
  * The request as pure-ASCII JSON: Windows PowerShell decodes stdin with the console's code page,
@@ -435,13 +208,7 @@ export function requestJson(request: unknown): string {
 function run(executable: string, request: unknown): unknown {
   const child = spawnSync(
     executable,
-    [
-      "-NoLogo",
-      "-NoProfile",
-      "-NonInteractive",
-      "-EncodedCommand",
-      Buffer.from(PROGRAM, "utf16le").toString("base64"),
-    ],
+    ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", ENCODED_PROGRAM],
     {
       input: requestJson(request),
       encoding: "utf8",
@@ -608,4 +375,4 @@ export function checkWindowsChains(
   return result as (string | null)[];
 }
 
-export { PROGRAM as WINDOWS_SECURITY_PROGRAM };
+export { ENCODED_PROGRAM as WINDOWS_SECURITY_ENCODED_PROGRAM, PROGRAM as WINDOWS_SECURITY_PROGRAM };
