@@ -127,7 +127,7 @@ describe("wake composition", () => {
 describe("wakeCandidates fast path parity", () => {
   test("matches full-scan wake with pinned, summaries, old covered sources, untrusted flood, multi-scope, and out-of-order seq", async () => {
     const dir = tempDir();
-    const dbPath = join(dir.path, "relembra.db");
+    const dbPath = join(dir.path, "store", "relembra.db");
     const store = openSqliteStore({ path: dbPath });
     try {
       let tick = 0;

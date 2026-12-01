@@ -183,7 +183,7 @@ describe("brief egress", () => {
 describe("brief indexed fast path parity", () => {
   test("matches the full-scan fallback with >110 hits and with rare hits + summaries", async () => {
     const dir = tempDir();
-    const store = openSqliteStore({ path: join(dir.path, "relembra.db") });
+    const store = openSqliteStore({ path: join(dir.path, "store", "relembra.db") });
     try {
       let tick = 0;
       const principal = {
