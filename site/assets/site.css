@@ -1,10 +1,3 @@
-/*
- * relembra landing page: "Instrumento". The page is a measuring instrument: every memory is a line
- * measured in bytes. One motif, the ruler tick (1px lines at regular intervals), and one accent,
- * signal orange, reserved for the live measurement, focus and the primary action. Dark only.
- * Ticks and hatches are hard-stop repeating gradients: stripes, never a colour blend.
- */
-
 @font-face {
   font-family: "Instrument Sans";
   src: url("fonts/instrument-sans-latin.woff2") format("woff2");
@@ -67,7 +60,6 @@
   --radius: 2px;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
 
-  /* the motif: minor ticks every 8px, a taller one every 80px */
   --ticks-minor: repeating-linear-gradient(90deg in srgb, var(--tick) 0 1px, transparent 1px 8px);
   --ticks-major: repeating-linear-gradient(90deg in srgb, var(--ink-2) 0 1px, transparent 1px 80px);
   --hatch: repeating-linear-gradient(135deg in srgb, var(--ink-2) 0 1px, transparent 1px 6px);
@@ -200,8 +192,6 @@ select {
   outline-color: var(--ink);
 }
 
-/* ---------- Controls ---------- */
-
 .btn {
   display: inline-flex;
   align-items: center;
@@ -313,8 +303,6 @@ select {
   border-color: var(--ink-2);
 }
 
-/* ---------- Bar ---------- */
-
 .bar {
   border-block-end: 1px solid var(--line);
 }
@@ -364,8 +352,6 @@ select {
   font-size: 0.9375rem;
   font-weight: 600;
 }
-
-/* ---------- Hero: the live note instrument ---------- */
 
 .hero {
   padding-block: clamp(28px, 4vw, 56px) clamp(36px, 4vw, 56px);
@@ -417,7 +403,6 @@ select {
   background:
     repeating-linear-gradient(90deg in srgb, var(--ink-2) 0 1px, transparent 1px 25%) 0 100% / 100%
     100% no-repeat,
-    /* one solid 1px layer per minor tick: a repeating gradient's fractional period drops ticks */
     var(--minor) calc(100% * 0 / 28) 100% / 1px 12px no-repeat,
     var(--minor) calc(100% * 1 / 28) 100% / 1px 12px no-repeat,
     var(--minor) calc(100% * 2 / 28) 100% / 1px 12px no-repeat,
@@ -450,7 +435,7 @@ select {
 .ruler__fill {
   position: absolute;
   inset: 0 -1px -1px;
-  /* the content box is the ruler's padding box, so the minor ticks land on the ruler's own */
+
   padding-inline: 1px;
   clip-path: inset(0 calc((1 - var(--p)) * 100%) 0 0);
   --minor: linear-gradient(var(--signal), var(--signal));
@@ -564,8 +549,6 @@ select {
   color: var(--ink-2);
 }
 
-/* ---------- Sections, divided by a ruler ---------- */
-
 .sec {
   position: relative;
   padding-block: var(--sec-pad);
@@ -622,8 +605,7 @@ select {
   padding-block-start: 18px;
   border-block-start: 1px solid var(--line);
 }
-/* Visitor-typed and library-returned text stays inside its column, however long the word:
-   overflow-wrap is inherited by every output, and a zero minimum lets each grid child shrink. */
+
 .inst,
 .demo,
 .session {
@@ -657,7 +639,6 @@ select {
   }
 }
 
-/* drawers */
 .drawers {
   display: grid;
   gap: 8px;
@@ -711,7 +692,6 @@ select {
   outline: 1px solid var(--ink);
 }
 
-/* tick bullets: the list marker is a tick */
 .drawer__hits li {
   position: relative;
   padding-inline-start: 18px;
@@ -726,7 +706,6 @@ select {
   background: var(--ink-2);
 }
 
-/* wake budget */
 .budget {
   display: grid;
   grid-template-columns: 1fr auto;
@@ -842,7 +821,6 @@ select {
   color: var(--ink-2);
 }
 
-/* erasure */
 .erase,
 .carriers {
   display: grid;
@@ -925,8 +903,6 @@ select {
 .status--acknowledged {
   border-color: var(--ink);
 }
-
-/* ---------- Install ---------- */
 
 .split {
   display: grid;
@@ -1067,8 +1043,6 @@ select {
   font-weight: 600;
 }
 
-/* ---------- Proof ---------- */
-
 .table-wrap {
   overflow-x: auto;
 }
@@ -1177,8 +1151,6 @@ select {
   }
 }
 
-/* ---------- What ships ---------- */
-
 .split--even {
   align-items: start;
 }
@@ -1225,8 +1197,6 @@ select {
     padding-block-start: calc(clamp(1.75rem, 1.2rem + 1.9vw, 2.75rem) * 1.08 + 40px);
   }
 }
-
-/* ---------- FAQ ---------- */
 
 @media (min-width: 1024px) {
   .faq {
@@ -1282,8 +1252,6 @@ select {
   color: var(--ink-2);
 }
 
-/* ---------- Footer ---------- */
-
 .foot {
   position: relative;
   padding-block: 40px 48px;
@@ -1329,8 +1297,6 @@ select {
   font-size: 0.875rem;
 }
 
-/* ---------- Phone ---------- */
-
 @media (max-width: 639px) {
   .bar__in {
     gap: 8px;
@@ -1362,7 +1328,7 @@ select {
   .bar__tools {
     gap: 4px;
   }
-  /* 280px of content at 320: every item at its smallest legible size, 14px text, 38px targets */
+
   .bar__mark {
     gap: 4px;
     font-size: 1rem;
@@ -1380,8 +1346,6 @@ select {
     font-size: 0.875rem;
   }
 }
-
-/* ---------- Below-the-fold rendering deferral ---------- */
 
 #medido {
   content-visibility: auto;
@@ -1415,8 +1379,6 @@ select {
     contain-intrinsic-size: auto none auto 5.2rem;
   }
 }
-
-/* ---------- Motion: only the measurement moves, and only when the visitor allows it ---------- */
 
 @media (prefers-reduced-motion: no-preference) {
   .inst__input {
