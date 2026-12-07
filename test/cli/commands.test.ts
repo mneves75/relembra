@@ -1,8 +1,10 @@
 import { afterAll, describe, expect } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { COMMANDS } from "../../src/cli/commands.js";
 import { OWNER_MODES } from "../../src/sqlite/database.js";
+import { MIGRATIONS, migrate } from "../../src/sqlite/migrations.js";
 import { cliTest, exercised, exportedText, ok, ROOT, refused, run, sandbox } from "./support.js";
 
 const box = sandbox();
@@ -240,6 +242,26 @@ describe("every command, end to end against the compiled binary", () => {
     expect(text.stdout).toContain("Never force-push main.");
     expect(ok(box, ["export"])).toEqual({ header: lines[0], events: lines.slice(1) });
 
+    // Paged CLI export with --limit and --after walks all events with opaque cursor.
+    const pagedAll: unknown[] = [];
+    let after: string | null = null;
+    for (;;) {
+      const pageArgs =
+        after === null ? ["export", "--limit", "2"] : ["export", "--limit", "2", "--after", after];
+      const page = ok(box, pageArgs);
+      pagedAll.push(...page.events);
+      if (!page.hasMore) {
+        expect(page.nextCursor).toBeNull();
+        break;
+      }
+      expect(typeof page.nextCursor).toBe("string");
+      expect(page.nextCursor).toMatch(/^rlmc1_/);
+      after = page.nextCursor;
+    }
+    expect(pagedAll).toEqual(lines.slice(1));
+    const badCursor = refused(box, ["export", "--after", "42"], 2, "invalid-argument");
+    expect(badCursor.json?.ok === false && badCursor.json.error.rule).toBe("cursor:malformed");
+
     const file = join(box.home, "export.jsonl");
     writeFileSync(file, text.stdout, { mode: 0o600 });
     const other = { RELEMBRA_HOME: join(box.home, "other-store") };
@@ -323,6 +345,127 @@ describe("every command, end to end against the compiled binary", () => {
     expect(result.json?.ok === false && result.json.error.rule).toBe("not-optmem");
     expect(`${result.stdout}${result.stderr}`).not.toContain("Moved.");
   });
+
+  cliTest("mcp-config prints client JSON snippet with optional --env-vars", () => {
+    const plain = ok(box, ["mcp-config"]);
+    expect(plain.config.mcpServers.relembra.args).toEqual(["mcp"]);
+    expect(plain.config.mcpServers.relembra.env).toBeUndefined();
+    const withEnv = ok(box, ["mcp-config", "--env-vars"]);
+    expect(withEnv.config.mcpServers.relembra.env).toMatchObject({
+      RELEMBRA_HOME: box.relembraHome,
+      RELEMBRA_SCOPE: box.scope,
+    });
+  });
+
+  cliTest(
+    "doctor inspects runtime, safe git, scope, mcp wiring and store strictly read-only",
+    () => {
+      const healthy = ok(box, ["doctor"]);
+      expect(healthy.scope).toBe(box.scope);
+      expect(healthy.store).toMatchObject({
+        store: box.store,
+        exists: true,
+        integrity: "ok",
+        erasurePending: { work: expect.any(Number), carriers: expect.any(Number) },
+      });
+      expect(healthy.mcp).toMatchObject({
+        server: "relembra",
+        command: expect.any(String),
+        args: ["mcp"],
+        tools: 5,
+        protocol: "2026-07-28",
+      });
+      expect(typeof healthy.runtime).toBe("string");
+
+      // Inspecting an unmigrated schema-1 store leaves every byte intact and creates no WAL sidecars.
+      const v1Box = sandbox();
+      try {
+        mkdirSync(v1Box.relembraHome, { recursive: true, mode: 0o700 });
+        const v1Db = new DatabaseSync(v1Box.store);
+        try {
+          migrate(v1Db, MIGRATIONS.slice(0, 1));
+        } finally {
+          v1Db.close();
+        }
+        if (OWNER_MODES) chmodSync(v1Box.store, 0o600);
+        const beforeBytes = readFileSync(v1Box.store);
+        const v1Diag = ok(v1Box, ["doctor"]);
+        expect(v1Diag.store).toMatchObject({
+          store: v1Box.store,
+          exists: true,
+          integrity: "ok",
+          schemaVersion: 1,
+          walScrubPending: false,
+          erasurePending: { work: 0, carriers: 0 },
+        });
+        expect(readFileSync(v1Box.store)).toEqual(beforeBytes);
+        expect(existsSync(`${v1Box.store}-wal`)).toBe(false);
+        expect(existsSync(`${v1Box.store}-shm`)).toBe(false);
+      } finally {
+        v1Box.remove();
+      }
+
+      // A reader holding a WAL snapshot across a pending scrub does not fail doctor: it reports pending.
+      const pendingBox = sandbox();
+      let blocker: DatabaseSync | undefined;
+      try {
+        ok(pendingBox, ["init"]);
+        const saved = ok(pendingBox, ["note", "Pending scrub seen read-only by doctor."]);
+        ok(pendingBox, ["hook"]);
+        blocker = new DatabaseSync(pendingBox.store);
+        blocker.exec("BEGIN DEFERRED");
+        blocker.prepare("SELECT count(*) FROM memories").get();
+        // redact fails with wal-scrub (exit 3) while blocker holds the snapshot, after committing the redaction.
+        refused(pendingBox, ["redact", saved.memory.id], 3, "wal-scrub");
+        const diag = ok(pendingBox, ["doctor"]);
+        expect(diag.store).toMatchObject({
+          exists: true,
+          integrity: "ok",
+          walScrubPending: true,
+          erasurePending: { work: 1, carriers: 1 },
+        });
+        const textDiag = run(pendingBox, ["doctor"]);
+        expect(textDiag.status).toBe(0);
+        expect(textDiag.stdout).toContain("wal scrub: pending");
+        expect(textDiag.stdout).toContain("erasure pending: 1 redaction, 1 carrier");
+        expect(textDiag.stdout).toContain("mcp:");
+      } finally {
+        if (blocker?.isOpen) {
+          if (blocker.isTransaction) blocker.exec("ROLLBACK");
+          blocker.close();
+        }
+        pendingBox.remove();
+      }
+
+      // Repository-local fake bin/git never runs during doctor.
+      if (process.platform !== "win32") {
+        const marker = join(box.home, "doctor-fake-git-ran");
+        const fakeBin = join(box.repo, "doctor-bin");
+        mkdirSync(fakeBin, { recursive: true });
+        writeFileSync(join(fakeBin, "git"), `#!/bin/sh\necho ran > '${marker}'\nexit 1\n`, {
+          mode: 0o755,
+        });
+        const realGit = Bun.which("git") as string;
+        const fenced = ok(box, ["doctor"], {
+          env: { PATH: `${fakeBin}:${realGit.replace(/\/git$/, "")}:/usr/bin:/bin` },
+        });
+        expect(fenced.git.available).toBe(true);
+        expect(existsSync(marker)).toBe(false);
+      }
+
+      const absent = sandbox();
+      try {
+        const outside = join(absent.home, "outside");
+        mkdirSync(outside, { recursive: true });
+        const fresh = ok(absent, ["doctor"], { cwd: outside });
+        expect(fresh.scope).toBeNull();
+        expect(fresh.store).toMatchObject({ exists: false });
+        refused(box, ["doctor"], 2, "bad-scope", { env: { RELEMBRA_SCOPE: "a\nb" } });
+      } finally {
+        absent.remove();
+      }
+    },
+  );
 
   cliTest("every command in the table ran with --json and exit 0", () => {
     // `mcp` prints no JSON document: its stdout carries MCP messages only, --json or not. Its

@@ -1,5 +1,6 @@
 import {
   BudgetError,
+  CursorError,
   ExposureRedactedError,
   GuardError,
   IdentifierError,
@@ -117,6 +118,7 @@ function dynamicMapping(error: unknown): readonly [ErrorCode, string] | undefine
       error.detail === undefined ? error.reason : `${error.reason}:${error.detail}`,
     ];
   }
+  if (error instanceof CursorError) return ["invalid-argument", `cursor:${error.rule}`];
   if (error instanceof IdentifierError || error instanceof IllFormedStringError) {
     const rule = error instanceof IdentifierError ? error.rule : "ill-formed";
     return ["invalid-argument", `${error.field.replace(" ", "-")}:${rule}`];

@@ -24,10 +24,10 @@ import {
 } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { pathToFileURL } from "node:url";
-import { ImportError, MemoryNotFoundError, PlanChangedError } from "../errors.js";
+import type { DatabaseSync } from "node:sqlite";
+import { ImportError, MemoryNotFoundError, PlanChangedError, StoreBusyError } from "../errors.js";
 import { guardText } from "../guard.js";
+import { MCP_PROTOCOL_VERSION, MCP_TOOL_MANIFEST } from "../mcp-manifest.js";
 import {
   LATEST_EVENT_FORMAT,
   type Memory,
@@ -44,9 +44,16 @@ import {
   type NoteProvenance,
 } from "../relembra.js";
 import { escapeText, identityEgress, renderMemory } from "../render.js";
-import { OWNER_MODES, resolveStorePath } from "../sqlite/database.js";
+import { inspectReadOnlyDatabase, OWNER_MODES } from "../sqlite/database.js";
 import { openSqliteStore, type SqliteStore } from "../sqlite/index.js";
-import { exportJsonl, type ImportReport, importJsonl, MAX_IMPORT_BYTES } from "../transfer.js";
+import { MIGRATIONS, SchemaTooNewError, schemaVersion } from "../sqlite/migrations.js";
+import {
+  exportJsonlPage,
+  type ImportReport,
+  importJsonl,
+  MAX_EXPORT_PAGE_LIMIT,
+  MAX_IMPORT_BYTES,
+} from "../transfer.js";
 import { RELEMBRA_VERSION } from "../version.js";
 import {
   flagValue,
@@ -61,7 +68,7 @@ import { ENV_VARS, usageText } from "./commands.js";
 import { confirmOwner } from "./confirm.js";
 import { CliError, toCliError, usage } from "./errors.js";
 import { serveMcp } from "./mcp.js";
-import { type CliEnv, osUser, resolveScope, resolveScopes, storePath } from "./scope.js";
+import { type CliEnv, osUser, probeGit, resolveScope, resolveScopes, storePath } from "./scope.js";
 import { readStdinText } from "./stdin.js";
 import { composeWake, type SessionScopes } from "./wake.js";
 
@@ -324,6 +331,9 @@ async function serveStdio(env: CliEnv, scopes: SessionScopes, store: SqliteStore
       // as the carrier of everything it rendered (docs/CLI.md, relembra mcp, Exposure).
       carrier: { id: `mcp:${randomUUID()}`, kind: "mcp" },
       provenance: envProvenance(env, "mcp"),
+      syncStore: async () => {
+        await store.dataVersion();
+      },
     },
   );
 }
@@ -524,12 +534,24 @@ async function runStoreCommand(
     },
     check: () => check(scope, store, path),
     async export() {
-      const jsonl = await exportJsonl(store, transferPrincipal(context.env, scope), { scope });
-      const [header, ...events] = jsonl
+      const after = flagValue(parsed, "--after");
+      const limit = intFlag(parsed, "--limit", MAX_EXPORT_PAGE_LIMIT);
+      const page = await exportJsonlPage(store, transferPrincipal(context.env, scope), {
+        scope,
+        ...opt("after", after),
+        ...opt("limit", limit),
+      });
+      const [header, ...events] = page.jsonl
         .split("\n")
         .slice(0, -1)
         .map((l) => JSON.parse(l) as unknown);
-      return { data: { header, events }, text: jsonl };
+      const paged = after !== undefined || limit !== undefined;
+      return {
+        data: paged
+          ? { header, events, nextCursor: page.nextCursor ?? null, hasMore: page.hasMore }
+          : { header, events },
+        text: page.jsonl,
+      };
     },
     async import() {
       const optmem = flagValue(parsed, "--optmem");
@@ -701,45 +723,66 @@ function checkStoreHome(path: string): void {
   }
 }
 
-function readStoreSnapshot(path: string) {
-  const db = new DatabaseSync(pathToFileURL(resolveStorePath(path)).href, { readOnly: true });
-  try {
-    const integrity = db.prepare("PRAGMA integrity_check").all() as { integrity_check: string }[];
-    if (integrity.length !== 1 || integrity[0]?.integrity_check !== "ok") {
-      throw new CliError("integrity", "SQLite's integrity check failed", "sqlite");
-    }
-    const schemaVersion = (
-      db.prepare("SELECT max(version) AS version FROM schema_version").get() as { version: number }
-    ).version;
-    let events = 0;
-    for (const row of db.prepare("SELECT body FROM events").iterate() as Iterable<{
-      body: string;
-    }>) {
-      let format: unknown;
-      try {
-        format = (JSON.parse(row.body) as { format?: unknown }).format;
-      } catch {
-        throw new CliError("integrity", "an event is not valid JSON", "event-json");
-      }
-      // Format 1 events, and format 2 promote events a library host may have written.
-      if (
-        !Number.isSafeInteger(format) ||
-        (format as number) < 1 ||
-        (format as number) > LATEST_EVENT_FORMAT
-      ) {
-        throw new CliError("integrity", "an event has an unknown format", "event-format");
-      }
-      events++;
-    }
-    const memories = (db.prepare("SELECT count(*) AS n FROM memories").get() as { n: number }).n;
-    // Counts only: an outbox row's memory id and carrier ids may belong to other scopes.
-    const erasurePending = db
-      .prepare("SELECT count(DISTINCT seq) AS work, count(*) AS carriers FROM erasure_pending")
-      .get() as { work: number; carriers: number };
-    return { schemaVersion, events, memories, erasurePending };
-  } finally {
-    db.close();
+function readStoreSnapshotFromDb(db: DatabaseSync) {
+  const version = schemaVersion(db);
+  if (version > MIGRATIONS.length) throw new SchemaTooNewError(version, MIGRATIONS.length);
+  const integrity = db.prepare("PRAGMA integrity_check").all() as { integrity_check: string }[];
+  if (integrity.length !== 1 || integrity[0]?.integrity_check !== "ok") {
+    throw new CliError("integrity", "SQLite's integrity check failed", "sqlite");
   }
+  if (version === 0) {
+    return {
+      schemaVersion: 0,
+      events: 0,
+      memories: 0,
+      walScrubPending: false,
+      erasurePending: { work: 0, carriers: 0 },
+    };
+  }
+  let events = 0;
+  for (const row of db.prepare("SELECT body FROM events").iterate() as Iterable<{ body: string }>) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(row.body);
+    } catch {
+      throw new CliError("integrity", "an event is not valid JSON", "event-json");
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new CliError("integrity", "an event is not a JSON object", "event-json");
+    }
+    const format = (parsed as { format?: unknown }).format;
+    // Format 1 events, and format 2 promote events a library host may have written.
+    if (
+      !Number.isSafeInteger(format) ||
+      (format as number) < 1 ||
+      (format as number) > LATEST_EVENT_FORMAT
+    ) {
+      throw new CliError("integrity", "an event has an unknown format", "event-format");
+    }
+    events++;
+  }
+  const memories = (db.prepare("SELECT count(*) AS n FROM memories").get() as { n: number }).n;
+  let walScrubPending = false;
+  if (version >= 2) {
+    const scrub = db.prepare("SELECT redacted, scrubbed FROM wal_scrub WHERE id = 1").get() as
+      | { redacted: number; scrubbed: number }
+      | undefined;
+    walScrubPending = scrub !== undefined && scrub.redacted > scrub.scrubbed;
+  }
+  // Counts only: an outbox row's memory id and carrier ids may belong to other scopes.
+  const erasurePending =
+    version >= 6
+      ? (db
+          .prepare("SELECT count(DISTINCT seq) AS work, count(*) AS carriers FROM erasure_pending")
+          .get() as { work: number; carriers: number })
+      : version >= 2
+        ? (db
+            .prepare(
+              "SELECT count(*) AS work, coalesce(sum(json_array_length(carriers)), 0) AS carriers FROM erasure_outbox",
+            )
+            .get() as { work: number; carriers: number })
+        : { work: 0, carriers: 0 };
+  return { schemaVersion: version, events, memories, walScrubPending, erasurePending };
 }
 
 /**
@@ -748,15 +791,28 @@ function readStoreSnapshot(path: string) {
  * event's JSON and format. Any failure is a store error.
  */
 async function check(scope: string, store: SqliteStore, path: string): Promise<Output> {
-  const snapshot = readStoreSnapshot(path);
+  const { walScrubPending: _ignored, ...snapshot } = inspectReadOnlyDatabase(
+    path,
+    1000,
+    readStoreSnapshotFromDb,
+  );
   const walScrubPending = await store.walScrubPending();
-  const { schemaVersion, events, memories, erasurePending } = snapshot;
-  const data = { scope, store: path, integrity: "ok", ...snapshot, walScrubPending };
+  const { schemaVersion: version, events, memories, erasurePending } = snapshot;
+  const data = {
+    scope,
+    store: path,
+    integrity: "ok",
+    schemaVersion: version,
+    events,
+    memories,
+    erasurePending,
+    walScrubPending,
+  };
   const textLines = [
     `store: ${path}`,
     `scope: ${scope}`,
     "integrity: ok",
-    `schema version: ${schemaVersion}`,
+    `schema version: ${version}`,
     `events: ${events}`,
     `memories: ${memories}`,
   ];
@@ -773,6 +829,126 @@ async function check(scope: string, store: SqliteStore, path: string): Promise<O
 
 function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+function safeScopes(
+  env: CliEnv,
+  cwd: string,
+): { readonly scopes: SessionScopes | undefined; readonly errorRule?: string } {
+  try {
+    return { scopes: resolveScopes(env, cwd) };
+  } catch (error) {
+    if (error instanceof CliError && error.code === "no-scope") {
+      return {
+        scopes: undefined,
+        ...(error.rule === undefined ? { errorRule: "no-scope" } : { errorRule: error.rule }),
+      };
+    }
+    throw error;
+  }
+}
+
+function mcpConfig(parsed: Parsed, env: CliEnv, cwd: string): Output {
+  const includeEnv = hasFlag(parsed, "--env-vars");
+  const path = storePath(env, cwd);
+  const { scopes } = safeScopes(env, cwd);
+  const envMap: Record<string, string> = {};
+  if (includeEnv) {
+    envMap["RELEMBRA_HOME"] = dirname(path);
+    if (scopes !== undefined) {
+      envMap["RELEMBRA_SCOPE"] = scopes.session;
+      if (scopes.global !== undefined) envMap["RELEMBRA_GLOBAL_SCOPE"] = scopes.global;
+    }
+    for (const [key, value] of [
+      ["RELEMBRA_AGENT", env.RELEMBRA_AGENT],
+      ["RELEMBRA_HARNESS", env.RELEMBRA_HARNESS],
+      ["RELEMBRA_MODEL", env.RELEMBRA_MODEL],
+    ] as const) {
+      if (value !== undefined && value !== "") envMap[key] = value;
+    }
+  }
+  const serverEntry = {
+    command: process.execPath,
+    args: ["mcp"],
+    ...(includeEnv ? { env: envMap } : {}),
+  };
+  const config = { mcpServers: { relembra: serverEntry } };
+  return {
+    data: {
+      server: "relembra",
+      command: process.execPath,
+      args: ["mcp"],
+      store: path,
+      scope: scopes?.session ?? null,
+      config,
+    },
+    text: JSON.stringify(config, null, 2),
+  };
+}
+
+function doctor(env: CliEnv, cwd: string): Output {
+  const path = storePath(env, cwd);
+  if (lstatSync(dirname(path), { throwIfNoEntry: false }) !== undefined) checkStoreHome(path);
+  const runtime = process.versions.bun ? `bun ${process.versions.bun}` : `node ${process.version}`;
+  const git = probeGit(env, cwd);
+  const { scopes, errorRule } = safeScopes(env, cwd);
+  const mcp = {
+    server: "relembra",
+    command: process.execPath,
+    args: ["mcp"],
+    tools: MCP_TOOL_MANIFEST.length,
+    protocol: MCP_PROTOCOL_VERSION,
+  };
+  const storePresent = lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+  let snapshot: ReturnType<typeof readStoreSnapshotFromDb> | undefined;
+  let storeBusy = false;
+  if (storePresent) {
+    try {
+      snapshot = inspectReadOnlyDatabase(path, 1000, readStoreSnapshotFromDb);
+    } catch (error) {
+      if (error instanceof StoreBusyError) storeBusy = true;
+      else throw error;
+    }
+  }
+  const storeInfo = !storePresent
+    ? { store: path, exists: false }
+    : storeBusy
+      ? { store: path, exists: true, integrity: "busy" }
+      : { store: path, exists: true, integrity: "ok", ...snapshot };
+  const data = {
+    version: RELEMBRA_VERSION,
+    runtime,
+    git,
+    scope: scopes?.session ?? null,
+    globalScope: scopes?.global ?? null,
+    ...(errorRule === undefined ? {} : { scopeError: errorRule }),
+    mcp,
+    store: storeInfo,
+  };
+  const storeStatus = !storePresent
+    ? "not initialized: run relembra init"
+    : storeBusy
+      ? "busy: locked by another process"
+      : "ok";
+  const textLines = [
+    `relembra: ${RELEMBRA_VERSION}`,
+    `runtime: ${runtime}`,
+    `git: ${git.available ? (git.version ?? "available") : "unavailable"}`,
+    `scope: ${scopes?.session ?? `none (${errorRule ?? "no-scope"})`}`,
+    ...(scopes?.global === undefined ? [] : [`global scope: ${scopes.global}`]),
+    `mcp: ${mcp.command} mcp (${mcp.tools} tools, ${mcp.protocol})`,
+    `store: ${path} (${storeStatus})`,
+    ...(snapshot === undefined
+      ? []
+      : [
+          `schema version: ${snapshot.schemaVersion}`,
+          `events: ${snapshot.events}`,
+          `memories: ${snapshot.memories}`,
+          `wal scrub: ${snapshot.walScrubPending ? "pending" : "clean"}`,
+          `erasure pending: ${plural(snapshot.erasurePending.work, "redaction")}, ${plural(snapshot.erasurePending.carriers, "carrier")}`,
+        ]),
+  ];
+  return { data, text: textLines.join("\n") };
 }
 
 function init(env: CliEnv, cwd: string): { output: Output; store: SqliteStore } {
@@ -926,6 +1102,8 @@ export async function main(
       await opened.store.close();
       return succeed(opened.output);
     }
+    if (name === "mcp-config") return succeed(mcpConfig(parsed, env, cwd));
+    if (name === "doctor") return succeed(doctor(env, cwd));
     const scopes = resolveScopes(env, cwd);
     const path = storePath(env, cwd);
     // No scope or no store yet is the hook's ordinary quiet case, not an error.

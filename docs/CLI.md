@@ -117,6 +117,10 @@ is the library's host: it decides the scope and the principal, never the agent c
     command. A host whose policy grants rights on several scopes promotes through the library
     (`Relembra.promote`); the CLI shows what it wrote (`zoom`'s `origin` line) and `check` accepts
     its events.
+  - **No `relembra backup`.** One SQLite store holds every scope on the machine, so copying the whole
+    file from a single project session would expose other scopes' memory text. Store-wide atomic
+    snapshots live on the library (`SqliteStore.backup` in `relembra/sqlite`), while the CLI
+    exports only the session scope with `relembra export`.
 - **Trust.** `--trust owner` on `note`, `supersede` or `summarize`, and any command that would
   change a memory whose current revision has owner trust, succeed only after an interactive confirmation on the controlling terminal (`/dev/tty`,
   never stdin or stdout): the CLI shows the memory text, prints a random 6-character code and
@@ -206,7 +210,7 @@ is the library's host: it decides the scope and the principal, never the agent c
 | `usage` | 2 | The command line does not parse | `missing-command`, `unknown-command`, `unknown-flag`, `missing-value`, `unexpected-value`, `repeated-flag`, `bad-value`, `extra-argument`, `missing-argument` |
 | `no-scope` | 2 | Outside a git repository with no `RELEMBRA_SCOPE`, or git could not answer | `git-unavailable`, `git-failed` when git did not answer; `bare-repository` inside a bare repository; `unsupported-path` for a path or URL with a control character; `unsupported-origin` for a file URL naming another host, an encoded `/` or a malformed escape |
 | `bad-scope` | 2 | `RELEMBRA_SCOPE` or the derived scope is blank, over 256 bytes, or holds invisible or control characters | the guard rule |
-| `invalid-argument` | 2 | The library refused an out-of-range argument, or an identifier (principal id, memory id, fence key, carrier id or kind) that breaks the identifier rule (`docs/FORMAT.md`, "Identifiers") | `<field>:<rule>` for an identifier (`principal-id`, `memory-id`, `fence-key`, `carrier-id`, `carrier-kind`; a bad scope stops earlier as `bad-scope`), such as `memory-id:control-character` or `memory-id:ill-formed`; none for an out-of-range argument |
+| `invalid-argument` | 2 | The library refused an out-of-range argument, an invalid pagination cursor, or an identifier (principal id, memory id, fence key, carrier id or kind) that breaks the identifier rule (`docs/FORMAT.md`, "Identifiers") | `<field>:<rule>` for an identifier (`principal-id`, `memory-id`, `fence-key`, `carrier-id`, `carrier-kind`; a bad scope stops earlier as `bad-scope`), such as `memory-id:control-character` or `memory-id:ill-formed`; `cursor:malformed` or `cursor:scope-mismatch` for a cursor; none for an out-of-range argument |
 | `unsafe-runtime-env` | 2 | `BUN_OPTIONS` or `BUN_BYTECODE_ORDER_OUT` is set, or a runtime option reached the binary | |
 | `guard` | 1 | The memory's text broke a guard rule; stdin past 282 bytes (280 and a `\r\n`) is `too-long` at once | `blank`, `too-long`, `ill-formed`, `multi-line`, `bidi-character`, `zero-width-character`, `control-character`, `format-character`, `invisible-character`, `credential` |
 | `input-timeout` | 1 | Stdin did not end within 5 seconds | |
@@ -666,13 +670,45 @@ the client it was qualified with).
 
 ### `relembra export`
 
-Prints the scope's JSONL export on stdout: a header line, then every event of the scope in seq
+Prints the scope's JSONL export on stdout: a header line, then events of the scope in seq
 order, in the owner view, with redacted memories only in their tombstone form. The format, field
 by field, is `docs/FORMAT.md`, "JSONL export". Only the current scope is exported: no argument
-widens it. The export holds the scope's memory text, so redirect it into a file only you can
-read (`umask 077`).
+widens it. When `--after` or `--limit` is passed, only one page of up to `--limit` events after
+the opaque `rlmc1_...` cursor is exported (`data` includes `nextCursor` and `hasMore`). Without
+those flags, every event is exported and `data` holds `{ header, events }`. The export holds the
+scope's memory text, so redirect it into a file only you can read (`umask 077`).
 
-`data`: `{ header, events }`, the same lines parsed. Text: the JSONL itself.
+| Flag | Meaning |
+|---|---|
+| `--after <cursor>` | Opaque `nextCursor` returned by a previous page for the same scope |
+| `--limit <n>` | Maximum events per page, 1 to 100,000 |
+
+`data`: `{ header, events }` (plus `nextCursor`, `hasMore` when paged). Text: the JSONL itself.
+
+### `relembra mcp-config`
+
+Prints a client-ready JSON configuration snippet for spawning `relembra mcp` over stdio. Without
+flags it emits no `env` block so a global client configuration derives each project's scope from
+its working directory. With `--env-vars` it pins the current `RELEMBRA_HOME`, resolved
+`RELEMBRA_SCOPE` (and `RELEMBRA_GLOBAL_SCOPE`), and explicit provenance defaults
+(`RELEMBRA_AGENT`, `RELEMBRA_HARNESS`, `RELEMBRA_MODEL`) for a per-project configuration; never
+copy `--env-vars` output into a global client config shared across projects, as pinning one scope
+there merges projects into that scope.
+
+| Flag | Meaning |
+|---|---|
+| `--env-vars` | Pin `RELEMBRA_HOME`, resolved `RELEMBRA_SCOPE`, and explicit provenance defaults |
+
+`data`: `{ server, command, args, store, scope, config }`. Text: formatted `mcpServers` JSON.
+
+### `relembra doctor`
+
+Inspects runtime, fenced `git` discovery, scope resolution, MCP wiring defaults, store home
+permissions, and strictly read-only SQLite diagnostics (`integrity_check`, event format versions,
+pending WAL scrub status, and erasure outbox carrier counts) without mutating or creating the
+store, migrating older schemas, or failing on a busy lock.
+
+`data`: `{ version, runtime, git, scope, globalScope, mcp, store }`. Text: diagnostic lines.
 
 ### `relembra import`
 

@@ -122,6 +122,9 @@
         `Tarjada em ${plural(n, "lugar", "lugares")}: original, resumo e cópia promovida viraram lápide. Quem já tinha o texto ficou pendente.`,
       delivered: (d) =>
         `O host avisou os portadores: ${plural(d.acknowledged, "reconhecido", "reconhecidos")}, ${d.unsupported} sem suporte para apagar, ${plural(d.pending, "pendente", "pendentes")}. O relembra registra a resposta e nunca diz “apagado”.`,
+      sliceSample: "Migração de sexta — revisão UTF-8 sem quebra 🧪😀 em ação.",
+      sliceOut: (page, slice, cursor) =>
+        `Página ${page}: bytes ${slice.startByte}..${slice.endByte} de ${slice.totalBytes} (${slice.byteLength} B, 0 U+FFFD) · cursor ${cursor}`,
     },
     en: {
       title: "relembra: memory for your AI agents",
@@ -211,6 +214,9 @@
         `Redacted in ${plural(n, "place", "places")}: original, summary and promoted copy are tombstones now. Whoever already had the text is pending.`,
       delivered: (d) =>
         `The host told the carriers: ${d.acknowledged} acknowledged, ${d.unsupported} unsupported (can't erase), ${d.pending} pending. relembra records each answer and never says “erased”.`,
+      sliceSample: "Friday migration — UTF-8 boundary check 🧪😀 in action — çãé.",
+      sliceOut: (page, slice, cursor) =>
+        `Page ${page}: bytes ${slice.startByte}..${slice.endByte} of ${slice.totalBytes} (${slice.byteLength} B, 0 U+FFFD) · cursor ${cursor}`,
     },
   };
   const t = () => COPY[lang()];
@@ -382,8 +388,9 @@
     const scopes = t().scopes;
     const policy = principals(scopes);
     let clock = MONDAY;
+    const store = lib.createMemoryStore();
     const memory = lib.createRelembra({
-      store: lib.createMemoryStore(),
+      store,
       policy: (who) => policy[who],
       clock: {
         now() {
@@ -395,7 +402,7 @@
     const provenance = { agent: "agent", harness: "claude-code", model: "demo", host: t().host };
     const note = (who, scope, text, extra = {}) =>
       memory.note(who, { scope, text, provenance, ...extra });
-    return { memory, scopes, policy, provenance, note };
+    return { store, memory, scopes, policy, provenance, note };
   }
 
   const savedTexts = [];
@@ -846,7 +853,7 @@
       deliver: !pending,
     };
     for (const [act, value] of Object.entries(off)) {
-      $(`[data-erase-act="${act}"]`).setAttribute("aria-disabled", String(value));
+      $(`[data-erase-act="${act}"]`)?.setAttribute("aria-disabled", String(value));
     }
   }
 
@@ -854,43 +861,300 @@
   // the first already changed (MemoryStateError, or a redaction that finds 0 places).
   let erasing = false;
   for (const button of $$("[data-erase-act]")) {
-    button.addEventListener("click", async () => {
-      if (erasing || !erase || button.getAttribute("aria-disabled") === "true") return;
-      erasing = true;
-      const act = button.dataset.eraseAct;
-      const g = gen;
-      const state = erase;
-      let next = state;
-      try {
-        if (act === "reset") {
-          eraseSteps.length = 0;
-          next = await buildErase();
-        } else {
-          // Recorded before it runs, so a language switch meanwhile replays it in the new demo.
-          eraseSteps.push(act);
-          try {
-            state.outcome = await eraseStep(state, act);
-          } catch (error) {
-            eraseSteps.splice(eraseSteps.lastIndexOf(act), 1);
-            throw error;
-          }
-        }
-        // A language switch rebuilt the demo meanwhile: this answer belongs to the old one.
-        if (g !== gen) return;
-        erase = next;
-        eraseOut.textContent = eraseMessage(next.outcome);
-        await renderErase(g);
-      } finally {
-        erasing = false;
-      }
+    button.addEventListener("click", () => {
+      if (button.getAttribute("aria-disabled") === "true") return;
+      void runEraseAction(button.dataset.eraseAct);
     });
+  }
+
+  /* ---------- UTF-8 slicer and cursor pager ---------- */
+
+  const sliceMaxInput = $("[data-slice-max]");
+  const sliceBudgetOut = $("[data-slice-budget]");
+  const sliceGauge = $("[data-slice-bar]")?.parentElement;
+  const sliceCode = $("[data-slice-text] code");
+  const sliceOut = $("[data-slice-out]");
+  const sliceHistory = [0];
+  let pagedCursors = [];
+  let lastSlice = null;
+
+  async function refreshCursorPages(g) {
+    if (!lib?.exportJsonlPage || !world?.store) return;
+    const cursors = [];
+    let after;
+    for (let step = 0; step < 16; step++) {
+      const page = await lib.exportJsonlPage(world.store, world.policy.owner, {
+        scope: world.scopes.a,
+        limit: 2,
+        ...(after === undefined ? {} : { after }),
+      });
+      if (g !== gen) return;
+      if (page.nextCursor !== undefined) {
+        lib.decodeEventCursor(page.nextCursor, [world.scopes.a]);
+        cursors.push(page.nextCursor);
+      }
+      if (!page.hasMore || page.nextCursor === undefined) break;
+      after = page.nextCursor;
+    }
+    if (g === gen) pagedCursors = cursors;
+  }
+
+  function computeSlice() {
+    if (!lib?.sliceUtf8) return null;
+    const maxBytes = Math.max(4, Number(sliceMaxInput?.value || 36));
+    const offsetBytes = sliceHistory[sliceHistory.length - 1] ?? 0;
+    const slice = lib.sliceUtf8(t().sliceSample, { offsetBytes, maxBytes });
+    const pageIndex = sliceHistory.length;
+    const cursor = pagedCursors[pageIndex - 1] ?? "—";
+    return { maxBytes, page: pageIndex, slice, cursor };
+  }
+
+  function renderSlice() {
+    const computed = computeSlice();
+    if (!computed || !sliceCode || !sliceOut) return null;
+    const { maxBytes, page: pageIndex, slice, cursor } = computed;
+    if (sliceBudgetOut) sliceBudgetOut.textContent = t().budget(maxBytes);
+    sliceCode.replaceChildren(el("span", "tk-text", slice.text));
+    if (sliceGauge && slice.totalBytes > 0) {
+      sliceGauge.style.setProperty("--p", String(Math.min(slice.endByte / slice.totalBytes, 1)));
+    }
+    sliceOut.textContent = t().sliceOut(pageIndex, slice, cursor);
+    $('[data-slice-act="prev"]')?.setAttribute("aria-disabled", String(sliceHistory.length <= 1));
+    $('[data-slice-act="next"]')?.setAttribute("aria-disabled", String(!slice.truncatedAfter));
+    $('[data-slice-act="reset"]')?.setAttribute("aria-disabled", String(sliceHistory.length <= 1));
+    lastSlice = { page: pageIndex, slice, cursor };
+    return lastSlice;
+  }
+
+  sliceMaxInput?.addEventListener("input", () => {
+    sliceHistory.length = 1;
+    renderSlice();
+  });
+
+  for (const button of $$("[data-slice-act]")) {
+    button.addEventListener("click", () => {
+      if (button.getAttribute("aria-disabled") === "true") return;
+      const act = button.dataset.sliceAct;
+      if (act === "prev" && sliceHistory.length > 1) {
+        sliceHistory.pop();
+      } else if (act === "reset") {
+        sliceHistory.length = 1;
+      } else if (act === "next") {
+        const current = renderSlice();
+        if (current?.slice.nextOffset !== undefined) sliceHistory.push(current.slice.nextOffset);
+      }
+      renderSlice();
+    });
+  }
+
+  /* ---------- WebMCP & agent bridge ---------- */
+
+  const agentTools = [
+    {
+      name: "wake_preview",
+      description: "Preview the bounded wake rendering for the interactive session demo.",
+      inputSchema: {
+        type: "object",
+        properties: { budgetBytes: { type: "integer", minimum: 120, maximum: 1800 } },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
+      name: "utf8_slice_demo",
+      description:
+        "Slice bilingual emoji text cleanly on UTF-8 boundaries and issue an opaque scope-bound cursor.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          maxBytes: { type: "integer", minimum: 16, maximum: 96 },
+          offsetBytes: { type: "integer", minimum: 0 },
+          after: { type: "string" },
+        },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
+      name: "inspect_mcp_manifest",
+      description: "Return the declarative zero-driver MCP tool manifest for a protocol revision.",
+      inputSchema: {
+        type: "object",
+        properties: { version: { type: "string" } },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
+      name: "switch_language",
+      description: "Switch the Instrumento interface between pt-BR and en.",
+      inputSchema: {
+        type: "object",
+        properties: { lang: { type: "string", enum: ["pt-BR", "en"] } },
+        required: ["lang"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    {
+      name: "redact_demo",
+      description:
+        "Trigger the tombstone redaction demo (requires confirm: true per data-agent-confirm).",
+      inputSchema: {
+        type: "object",
+        properties: { confirm: { type: "boolean" } },
+        required: ["confirm"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    },
+  ];
+
+  async function runEraseAction(act) {
+    if (erasing || !erase) return null;
+    erasing = true;
+    const g = gen;
+    const state = erase;
+    let next = state;
+    try {
+      if (act === "reset") {
+        eraseSteps.length = 0;
+        next = await buildErase();
+      } else {
+        eraseSteps.push(act);
+        try {
+          state.outcome = await eraseStep(state, act);
+        } catch (error) {
+          eraseSteps.splice(eraseSteps.lastIndexOf(act), 1);
+          throw error;
+        }
+      }
+      if (g !== gen) return null;
+      erase = next;
+      eraseOut.textContent = eraseMessage(next.outcome);
+      await renderErase(g);
+      return next.outcome;
+    } finally {
+      erasing = false;
+    }
+  }
+
+  function snapshot() {
+    const computed = lastSlice ?? computeSlice();
+    return {
+      version: lib.RELEMBRA_VERSION,
+      lang: lang(),
+      wakeBudgetBytes: Number(budget?.value || 600),
+      slice: computed
+        ? { page: computed.page, slice: computed.slice, cursor: computed.cursor }
+        : null,
+      mcpTools: lib.MCP_TOOL_MANIFEST.map((tool) => tool.name),
+      redactRequiresConfirm: $('[data-erase-act="redact"]')?.dataset.agentConfirm === "explicit",
+    };
+  }
+
+  async function actAgent(name, rawArgs = {}) {
+    const args = rawArgs && typeof rawArgs === "object" ? rawArgs : {};
+    if (name === "wake_preview") {
+      if (typeof args.budgetBytes === "number" && Number.isFinite(args.budgetBytes) && budget) {
+        budget.value = String(Math.min(1800, Math.max(120, Math.trunc(args.budgetBytes))));
+        await renderWake(gen);
+      }
+      return {
+        ok: true,
+        budgetBytes: Number(budget?.value ?? 600),
+        summary: wakeSum?.textContent ?? "",
+      };
+    }
+    if (name === "utf8_slice_demo") {
+      const maxBytes =
+        typeof args.maxBytes === "number" && Number.isFinite(args.maxBytes)
+          ? Math.min(96, Math.max(16, Math.trunc(args.maxBytes)))
+          : Math.max(4, Number(sliceMaxInput?.value || 36));
+      const offsetBytes =
+        typeof args.offsetBytes === "number" &&
+        Number.isFinite(args.offsetBytes) &&
+        args.offsetBytes >= 0
+          ? Math.trunc(args.offsetBytes)
+          : 0;
+      const slice = lib.sliceUtf8(t().sliceSample, { maxBytes, offsetBytes });
+      if (world?.store && lib.exportJsonlPage) {
+        const page = await lib.exportJsonlPage(world.store, world.policy.owner, {
+          scope: world.scopes.a,
+          limit: 2,
+          ...(typeof args.after === "string" ? { after: args.after } : {}),
+        });
+        return { ok: true, slice, cursor: page.nextCursor ?? null, hasMore: page.hasMore };
+      }
+      const cursor = lib.encodeEventCursor({ seq: 1, scopes: [t().scopes.a] });
+      return { ok: true, slice, cursor, hasMore: false };
+    }
+    if (name === "inspect_mcp_manifest") {
+      const version = typeof args.version === "string" ? args.version : undefined;
+      return { ok: true, tools: lib.listMcpTools(version) };
+    }
+    if (name === "switch_language") {
+      if (args.lang !== "pt-BR" && args.lang !== "en") {
+        return { ok: false, error: "invalid-lang" };
+      }
+      $(`[data-set-lang="${args.lang}"]`)?.click();
+      return { ok: true, lang: lang() };
+    }
+    if (name === "redact_demo") {
+      if (args.confirm !== true) {
+        return { ok: false, error: "confirmation-required" };
+      }
+      if ($('[data-erase-act="redact"]')?.getAttribute("aria-disabled") === "true") {
+        return { ok: false, error: "already-redacted" };
+      }
+      try {
+        const outcome = await runEraseAction("redact");
+        return { ok: true, outcome };
+      } catch {
+        return { ok: false, error: "already-redacted" };
+      }
+    }
+    return { ok: false, error: "unknown-tool" };
+  }
+
+  function freezeDeep(value) {
+    if (value && typeof value === "object") {
+      Object.freeze(value);
+      for (const child of Array.isArray(value) ? value : Object.values(value)) {
+        freezeDeep(child);
+      }
+    }
+    return value;
+  }
+
+  window.relembraAgent = Object.freeze({
+    version: lib.RELEMBRA_VERSION,
+    tools: freezeDeep(agentTools),
+    snapshot,
+    act: actAgent,
+  });
+
+  try {
+    const mc = doc.modelContext ?? navigator.modelContext;
+    const webMcpTools = agentTools.map((tool) => ({
+      ...tool,
+      execute: (input) => actAgent(tool.name, input ?? {}),
+    }));
+    if (mc && typeof mc.registerTool === "function") {
+      for (const tool of webMcpTools) Promise.resolve(mc.registerTool(tool)).catch(() => {});
+    } else if (mc && typeof mc.provideContext === "function") {
+      Promise.resolve(mc.provideContext({ tools: webMcpTools })).catch(() => {});
+    }
+  } catch {
+    // WebMCP host is optional; window.relembraAgent stays available for inspection.
   }
 
   /* ---------- Wiring ---------- */
 
   async function refreshWorld() {
     const g = gen;
-    await Promise.all([renderSession(g), renderDrawers(g), renderWake(g)]);
+    await Promise.all([refreshCursorPages(g), renderSession(g), renderDrawers(g), renderWake(g)]);
+    if (g === gen) renderSlice();
   }
 
   async function startWorlds() {
@@ -912,6 +1176,7 @@
     }
     lastRule = null;
     savedOut.textContent = "";
+    sliceHistory.length = 1;
     startWorlds();
   }
 

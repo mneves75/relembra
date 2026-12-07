@@ -343,3 +343,24 @@ export class StoreBusyError extends Error {
     super(`another writer held the store for more than ${timeoutMs} ms`, options);
   }
 }
+
+/** Why a pagination cursor was refused. */
+export type CursorRule = "malformed" | "scope-mismatch";
+
+/**
+ * An opaque export pagination cursor is malformed, expired-version, tampered, or bound to a
+ * different scope set than the request. Never echoes the raw cursor string.
+ */
+export class CursorError extends Error {
+  override readonly name = "CursorError";
+  readonly rule: CursorRule;
+
+  constructor(rule: CursorRule) {
+    super(
+      rule === "scope-mismatch"
+        ? "cursor does not match the requested scopes"
+        : "cursor is malformed",
+    );
+    this.rule = rule;
+  }
+}

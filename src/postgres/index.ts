@@ -705,15 +705,19 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
       }
     },
 
-    async events({ scopes }) {
-      const rows = await readOnly((q) =>
-        q.query<{ seq: unknown; body: string }>(
-          `SELECT seq, body FROM ${s}.events
-           WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
-           ORDER BY seq`,
-          [JSON.stringify(scopes)],
-        ),
-      );
+    async events({ scopes, afterSeq, limit }) {
+      const params: unknown[] = [JSON.stringify(scopes)];
+      const clauses = ["scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))"];
+      if (afterSeq !== undefined && afterSeq > 0) {
+        params.push(afterSeq);
+        clauses.push(`seq > $${params.length}`);
+      }
+      let sql = `SELECT seq, body FROM ${s}.events WHERE ${clauses.join(" AND ")} ORDER BY seq`;
+      if (limit !== undefined) {
+        params.push(limit);
+        sql += ` LIMIT $${params.length}`;
+      }
+      const rows = await readOnly((q) => q.query<{ seq: unknown; body: string }>(sql, params));
       return rows.map((row) => ({ ...JSON.parse(row.body), seq: Number(row.seq) }) as Event);
     },
   };

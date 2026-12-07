@@ -140,6 +140,7 @@ describe("walImage: header validation, salt/checksum termination, and committed 
       const staged = new Map<number, Uint8Array>();
       let committed = new Map<number, Uint8Array>();
       let committedSize: number | undefined;
+      let committedFrames = 0;
       let broken = false;
       let actualWalLen = wal.length;
 
@@ -182,16 +183,19 @@ describe("walImage: header validation, salt/checksum termination, and committed 
           if (sizeAfterCommit !== 0) {
             committed = new Map(staged);
             committedSize = sizeAfterCommit;
+            committedFrames = i + 1;
           }
         }
       }
 
       const finalWal = wal.subarray(0, actualWalLen);
       const result = walImage(main, finalWal);
-      expect(result).toBeDefined();
+      const maxPages = mainPages + committedFrames + 1;
 
       if (committedSize === undefined) {
         expect(result).toEqual(main);
+      } else if (committedSize > maxPages) {
+        expect(result).toBeUndefined();
       } else {
         const expected = new Uint8Array(committedSize * pageSize);
         expected.set(main.subarray(0, Math.min(main.length, expected.length)));

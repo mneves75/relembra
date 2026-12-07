@@ -1,4 +1,7 @@
+export type { EventCursorInput } from "./cursor.js";
+export { decodeEventCursor, encodeEventCursor } from "./cursor.js";
 export type {
+  CursorRule,
   GuardRule,
   ImportRule,
   NamingField,
@@ -8,6 +11,7 @@ export type {
 } from "./errors.js";
 export {
   BudgetError,
+  CursorError,
   EgressDeniedError,
   ExposureRedactedError,
   FencedError,
@@ -25,6 +29,25 @@ export {
   SourceChangedError,
   SummarySupersedeError,
 } from "./errors.js";
+export type {
+  McpInputSchema,
+  McpLegacyVersion,
+  McpPropertySchema,
+  McpProtocolVersion,
+  McpToolAnnotations,
+  McpToolDefinition,
+} from "./mcp-manifest.js";
+export {
+  listMcpTools,
+  MCP_DEFAULT_BUDGET_BYTES,
+  MCP_INSTRUCTIONS,
+  MCP_LEGACY_VERSIONS,
+  MCP_MAX_BUDGET_BYTES,
+  MCP_MAX_FIND_LIMIT,
+  MCP_PROTOCOL_VERSION,
+  MCP_SUPPORTED_VERSIONS,
+  MCP_TOOL_MANIFEST,
+} from "./mcp-manifest.js";
 export type {
   AuthorityFence,
   Event,
@@ -127,16 +150,21 @@ export { identityEgress } from "./render.js";
 export type {
   ExportHeader,
   ExportInput,
+  ExportPage,
   ImportOptions,
   ImportRefusal,
   ImportReport,
 } from "./transfer.js";
 export {
   exportJsonl,
+  exportJsonlPage,
   importJsonl,
+  MAX_EXPORT_PAGE_LIMIT,
   MAX_IMPORT_BYTES,
   MAX_IMPORT_EVENTS,
   MAX_IMPORT_LINE_BYTES,
   MAX_IMPORT_SKEW_MS,
 } from "./transfer.js";
+export type { Utf8Slice, Utf8SliceOptions } from "./utf8-range.js";
+export { MIN_UTF8_RANGE_BYTES, sliceUtf8 } from "./utf8-range.js";
 export { RELEMBRA_VERSION } from "./version.js";

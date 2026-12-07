@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { chmodSync, linkSync, lstatSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { SQLInputValue, StatementSync } from "node:sqlite";
 import { detachEvent } from "../frozen.js";
 import {
@@ -28,8 +31,11 @@ import {
   checkBusyTimeout,
   createOwnerOnly,
   isBusy,
+  OWNER_MODES,
   openDatabase,
+  resolveStorePath,
   StoreBusyError,
+  StoreFileTypeError,
 } from "./database.js";
 import { termIndex } from "./term-index.js";
 
@@ -63,6 +69,17 @@ export interface SqliteStore extends Store {
    * held an older snapshot. Each later commit, close and open retries the truncation.
    */
   walScrubPending(): Promise<boolean>;
+  /**
+   * Returns SQLite's `PRAGMA data_version` for this connection, synchronously detecting commits by
+   * other connections and cooperatively running a pending WAL scrub when external writes occur.
+   */
+  dataVersion(): Promise<number>;
+  /**
+   * Creates a self-contained, owner-only SQLite snapshot at `destPath` via `VACUUM INTO`. Refuses
+   * pre-existing destinations (`EEXIST`), active store paths, or unresolved pending WAL scrubs
+   * (`WalScrubError`) so redacted bytes never reach the backup.
+   */
+  backup(destPath: string): Promise<void>;
 }
 
 /**
@@ -89,8 +106,12 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
   const db = openDatabase(path, busyTimeoutMs, { keepBusyTimeout: true });
 
   let prepared: ReturnType<typeof prepareStatements>;
+  let initialDataVersion: number;
   try {
     prepared = prepareStatements(db);
+    initialDataVersion = Number(
+      (prepared.selectDataVersion.get() as { data_version: number | bigint }).data_version,
+    );
     db.exec("PRAGMA busy_timeout = 0");
   } catch (error) {
     db.close();
@@ -134,6 +155,7 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
     upsertFence,
     selectRecall,
     selectEvents,
+    selectEventsPage,
     selectCheckpoint,
     upsertCheckpoint,
     selectLive,
@@ -145,6 +167,8 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
     selectWakeTopByScope,
     selectWakeScanByScope,
     selectMemoriesByPositions,
+    selectDataVersion,
+    vacuumInto,
   } = prepared;
 
   // One handle runs one thing at a time: a transaction's work can await, and anything else on
@@ -204,9 +228,30 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
     return maybeMarked();
   };
   // Before any read: a store that closed with a scrub pending finishes it first, using async busy retry.
+  let scrubNeeded = false;
+  const runScrub = async (): Promise<boolean> => {
+    scrubNeeded = await scrubWal();
+    return scrubNeeded;
+  };
   queue = maybeMarked()
-    .then((pending) => (pending ? scrubWal() : undefined))
-    .catch(() => undefined);
+    .then((pending) => (pending ? runScrub() : false))
+    .catch(() => {
+      scrubNeeded = true;
+    });
+  const readDataVersion = () =>
+    Number((selectDataVersion.get() as { data_version: number | bigint }).data_version);
+  let lastDataVersion = initialDataVersion;
+  const syncExternalChanges = async (): Promise<number> => {
+    const current = await withBusyRetry(busyTimeoutMs, readDataVersion);
+    if (current !== lastDataVersion) {
+      lastDataVersion = current;
+      if (await maybeMarked()) scrubNeeded = true;
+    }
+    if (scrubNeeded) {
+      await runScrub();
+    }
+    return current;
+  };
   const enqueue = <T>(run: () => Promise<T>): Promise<T> => {
     if (handleState !== "open") return Promise.reject(new Error("the store is closed"));
     const next = queue.then(run);
@@ -349,7 +394,7 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
           const result = await work(tx);
           open = false;
           await withBusyRetry(busyTimeoutMs, () => db.exec("COMMIT"));
-          if (redacting || (await maybeMarked())) await scrubWal();
+          if (redacting || (await maybeMarked())) await runScrub();
           return result;
         } catch (error) {
           if (db.isTransaction) db.exec("ROLLBACK");
@@ -449,13 +494,18 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
       });
     },
 
-    events({ scopes }) {
+    events({ scopes, afterSeq, limit }) {
       return enqueue(() =>
-        withBusyRetry(busyTimeoutMs, () =>
-          (selectEvents.all(JSON.stringify(scopes)) as { seq: number; body: string }[]).map(
-            (row) => ({ ...JSON.parse(row.body), seq: row.seq }) as Event,
-          ),
-        ),
+        withBusyRetry(busyTimeoutMs, () => {
+          const rows =
+            afterSeq === undefined && limit === undefined
+              ? (selectEvents.all(JSON.stringify(scopes)) as { seq: number; body: string }[])
+              : (selectEventsPage.all(JSON.stringify(scopes), afterSeq ?? 0, limit ?? -1) as {
+                  seq: number;
+                  body: string;
+                }[]);
+          return rows.map((row) => ({ ...JSON.parse(row.body), seq: row.seq }) as Event);
+        }),
       );
     },
 
@@ -670,7 +720,97 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
     walScrubPending() {
       return enqueue(marked);
     },
+
+    dataVersion() {
+      return enqueue(syncExternalChanges);
+    },
+
+    backup(destPath: string) {
+      if (
+        typeof destPath !== "string" ||
+        destPath === "" ||
+        !destPath.isWellFormed() ||
+        destPath.includes("\0")
+      ) {
+        return Promise.reject(
+          new TypeError("backup destination must be a non-empty well-formed path"),
+        );
+      }
+      const leaf = basename(destPath);
+      if (leaf === "" || leaf === "." || leaf === "..") {
+        return Promise.reject(new StoreFileTypeError(destPath));
+      }
+      if (lstatSync(destPath, { throwIfNoEntry: false }) !== undefined) {
+        return Promise.reject(eexistError());
+      }
+      return enqueue(async () => {
+        await syncExternalChanges();
+        if ((await maybeMarked()) && (await runScrub())) {
+          throw new WalScrubError(options.path);
+        }
+        const before = await scrubRow();
+        if (pendingIn(before)) throw new WalScrubError(options.path);
+        if (lstatSync(destPath, { throwIfNoEntry: false }) !== undefined) {
+          throw eexistError();
+        }
+        if (OWNER_MODES) mkdirSync(dirname(destPath), { recursive: true, mode: 0o700 });
+        else mkdirSync(dirname(destPath), { recursive: true });
+        const canonicalDest = resolveStorePath(destPath);
+        if (
+          canonicalDest === path ||
+          canonicalDest === `${path}-wal` ||
+          canonicalDest === `${path}-shm` ||
+          canonicalDest === `${path}-journal`
+        ) {
+          throw new StoreFileTypeError(canonicalDest);
+        }
+        if (lstatSync(canonicalDest, { throwIfNoEntry: false }) !== undefined) {
+          throw eexistError();
+        }
+        const stageDir = join(dirname(canonicalDest), `.relembra-backup-${randomUUID()}`);
+        try {
+          if (OWNER_MODES) {
+            mkdirSync(stageDir, { mode: 0o700 });
+            chmodSync(stageDir, 0o700);
+          } else {
+            const seed = createOwnerOnly(join(stageDir, "seed.db"));
+            unlinkSync(seed);
+          }
+          const stageFile = join(stageDir, "backup.db");
+          await withBusyRetry(busyTimeoutMs, () => vacuumInto.run(stageFile));
+          if (OWNER_MODES) chmodSync(stageFile, 0o600);
+          // Hold a writer lock across the post-snapshot check and publication so no concurrent
+          // redaction can commit against the older revision copied into stageFile.
+          await withBusyRetry(busyTimeoutMs, () => db.exec("BEGIN IMMEDIATE"));
+          try {
+            const after = selectScrub.get() as ScrubRow | undefined;
+            if (
+              before === undefined ||
+              after === undefined ||
+              after.redacted !== before.redacted ||
+              pendingIn(after)
+            ) {
+              db.exec("ROLLBACK");
+              throw new WalScrubError(options.path);
+            }
+            linkSync(stageFile, canonicalDest);
+            db.exec("COMMIT");
+          } catch (error) {
+            if (db.isTransaction) db.exec("ROLLBACK");
+            throw error;
+          }
+        } finally {
+          rmSync(stageDir, { recursive: true, force: true });
+        }
+      });
+    },
   };
+}
+
+function eexistError(): NodeJS.ErrnoException {
+  return Object.assign(new Error("EEXIST: backup destination already exists"), {
+    code: "EEXIST",
+  });
 }
 
 function prepareStatements(db: ReturnType<typeof openDatabase>) {
@@ -798,6 +938,13 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
     WHERE scope IN (SELECT value FROM json_each(?))
     ORDER BY seq
   `);
+  const selectEventsPage = db.prepare(`
+    SELECT seq, body FROM events
+    WHERE scope IN (SELECT value FROM json_each(?))
+      AND seq > ?
+    ORDER BY seq
+    LIMIT ?
+  `);
   const selectCheckpoint = db.prepare(
     "SELECT source, bytes, width FROM import_checkpoints WHERE source = ?",
   );
@@ -872,6 +1019,8 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
     FROM memories
     WHERE position IN (SELECT value FROM json_each(?))
   `);
+  const selectDataVersion = db.prepare("PRAGMA data_version");
+  const vacuumInto = db.prepare("VACUUM INTO ?");
   return {
     insertEvent,
     upsertMemory,
@@ -909,6 +1058,7 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
     upsertFence,
     selectRecall,
     selectEvents,
+    selectEventsPage,
     selectCheckpoint,
     upsertCheckpoint,
     selectLive,
@@ -920,6 +1070,8 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
     selectWakeTopByScope,
     selectWakeScanByScope,
     selectMemoriesByPositions,
+    selectDataVersion,
+    vacuumInto,
   };
 }
 

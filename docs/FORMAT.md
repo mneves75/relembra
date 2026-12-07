@@ -1,6 +1,6 @@
 # relembra storage format
 
-Status: event formats 1 and 2, SQLite schema version 6, Postgres schema version 3. Release 1.0.0-beta.14.
+Status: event formats 1 and 2, SQLite schema version 6, Postgres schema version 3. Release 1.0.0-beta.15.
 
 This document is the contract for what relembra stores. A reader that follows it needs no
 relembra code.
@@ -166,8 +166,10 @@ kept as it was: none of them carries text.
 ## JSONL export
 
 An export is UTF-8 text: one JSON object per line, each line ending with `\n` (no `\r`, no blank
-lines). `exportJsonl` in the library and `relembra export` in the CLI write it. It holds exactly
-the events above, so a reader needs only this document.
+lines). `exportJsonl` / `exportJsonlPage` in the library and `relembra export` (`--after`, `--limit`)
+in the CLI write it, using opaque scope-bound `rlmc1_…` cursors (`decodeEventCursor`,
+`encodeEventCursor`) for keyset pagination in `seq` order. It holds exactly the events above, so a
+reader needs only this document.
 
 ### Header (line 1)
 
@@ -175,7 +177,7 @@ the events above, so a reader needs only this document.
 |---|---|---|
 | `export` | string | Always `relembra`. What makes the file an export. |
 | `format` | integer | The newest event format of the lines after it: `1` when none is a `promote` line, so a format 1 reader still reads the file, and `2` when one is. |
-| `relembra` | string | The relembra version that wrote the file, such as `1.0.0-beta.14`. Informational: a reader decides by `format` alone. |
+| `relembra` | string | The relembra version that wrote the file, such as `1.0.0-beta.15`. Informational: a reader decides by `format` alone. |
 | `scopes` | array of strings | The scopes exported. Every event's `scope` is one of them. |
 
 ### Events (lines 2 onward)

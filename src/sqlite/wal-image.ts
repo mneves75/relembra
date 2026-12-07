@@ -18,9 +18,10 @@ export function walImage(main: Uint8Array, wal: Uint8Array): Uint8Array | undefi
   let sum = checksum(wal.subarray(0, 24), bigEndian, [0, 0]);
   if (sum[0] !== header.getUint32(24) || sum[1] !== header.getUint32(28)) return main;
 
-  const pages = new Map<number, Uint8Array>();
-  let committed = new Map<number, Uint8Array>();
+  let lastCommitEnd = 0;
   let committedSize: number | undefined;
+  let committedFrames = 0;
+  let frames = 0;
   for (let offset = WAL_HEADER; offset + FRAME_HEADER + pageSize <= wal.length; ) {
     const frame = new DataView(wal.buffer, wal.byteOffset + offset, FRAME_HEADER);
     if (frame.getUint32(8) !== salt[0] || frame.getUint32(12) !== salt[1]) break;
@@ -28,20 +29,31 @@ export function walImage(main: Uint8Array, wal: Uint8Array): Uint8Array | undefi
     sum = checksum(wal.subarray(offset, offset + 8), bigEndian, sum);
     sum = checksum(data, bigEndian, sum);
     if (sum[0] !== frame.getUint32(16) || sum[1] !== frame.getUint32(20)) break;
-    pages.set(frame.getUint32(0), data);
+    frames++;
+    offset += FRAME_HEADER + pageSize;
     const sizeAfterCommit = frame.getUint32(4);
     if (sizeAfterCommit !== 0) {
-      committed = new Map(pages);
       committedSize = sizeAfterCommit;
+      committedFrames = frames;
+      lastCommitEnd = offset;
     }
-    offset += FRAME_HEADER + pageSize;
   }
   if (committedSize === undefined) return main;
+  // Every new page SQLite adds in WAL mode is written to the WAL (plus at most one skipped
+  // lock-byte page at 1 GiB), so a valid database size cannot exceed main pages + committed frames + 1.
+  const maxPages = Math.ceil(main.length / pageSize) + committedFrames + 1;
+  if (committedSize > maxPages) return undefined;
 
   const image = new Uint8Array(committedSize * pageSize);
   image.set(main.subarray(0, Math.min(main.length, image.length)));
-  for (const [page, data] of committed) {
-    if (page >= 1 && page <= committedSize) image.set(data, (page - 1) * pageSize);
+  for (let offset = WAL_HEADER; offset < lastCommitEnd; offset += FRAME_HEADER + pageSize) {
+    const pgno = new DataView(wal.buffer, wal.byteOffset + offset, 4).getUint32(0);
+    if (pgno >= 1 && pgno <= committedSize) {
+      image.set(
+        wal.subarray(offset + FRAME_HEADER, offset + FRAME_HEADER + pageSize),
+        (pgno - 1) * pageSize,
+      );
+    }
   }
   return image;
 }
