@@ -5,6 +5,22 @@ Dated entries, newest first. Keep out secrets, local paths, private names and se
 the repository is public. Code and procedure live in their own files; this file holds only what
 those files cannot say: the mistake, the dead end, the thing that turned out to matter.
 
+## 2026-12-07: preparing 1.0.0-beta.15
+
+- **Global vs per-project MCP onboarding (`mcp-config`):** Showing `--env-vars` in quickstart
+  examples pushes users to paste a fixed `RELEMBRA_SCOPE` into global client configs, collapsing
+  every repository into one scope. Default quickstarts should advertise plain `relembra mcp-config`
+  and reserve `--env-vars` for per-project configs with an explicit warning in `docs/CLI.md`.
+- **`TextDecoder` BOM & UTF-8 start alignment:** `new TextDecoder("utf-8", { fatal: true })` strips
+  leading `U+FEFF` by default, which corrupts sub-slice byte accounting on strings starting with a
+  BOM; pass `ignoreBOM: true` explicitly and align mid-scalar offsets downward so every scalar stays
+  reachable.
+- **WAL scrub retries across static `data_version`:** SQLite's `PRAGMA data_version` increments on
+  commits, not when a blocking read snapshot releases. Cooperative scrubbers (`dataVersion()`)
+  must retain a local pending flag across calls until `wal_scrub` clears.
+- **Unconditional `RELEMBRA_HOME` isolation in `bunfig.toml`:** Test preloads run unconditionally
+  before any test file resolves `os.homedir()` so developer stores are never opened by unit suites.
+
 ## 2026-11-30: publishing 1.0.0-beta.14
 
 - `scripts/deploy.sh` finds the security gate record only under the running checkout's

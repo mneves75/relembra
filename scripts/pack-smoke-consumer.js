@@ -4,7 +4,13 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRelembra, ScopeDeniedError } from "relembra";
+import {
+  createRelembra,
+  exportJsonlPage,
+  MCP_TOOL_MANIFEST,
+  ScopeDeniedError,
+  sliceUtf8,
+} from "relembra";
 import { createMemoryExtension } from "relembra/pi-durable";
 import { openPostgresStore } from "relembra/postgres";
 import { openSqliteStore } from "relembra/sqlite";
@@ -50,7 +56,26 @@ try {
     again.map((memory) => memory.revision.text),
     ["Deploys wait for the release branch.", "The packed build runs from dist."],
   );
+  const backedPath = join(dir, "home", "smoke-backup.db");
+  await reopened.backup(backedPath);
+  const v = await reopened.dataVersion();
+  assert.equal(typeof v, "number");
   await reopened.close();
+
+  const backed = openSqliteStore({ path: backedPath });
+  try {
+    const paged = await exportJsonlPage(
+      backed,
+      { id: "smoke", readable: [SCOPE], writable: [], promotable: [], owned: [SCOPE] },
+      { limit: 1 },
+    );
+    assert.equal(paged.hasMore, true);
+    assert.ok(paged.nextCursor?.startsWith("rlmc1_"));
+  } finally {
+    await backed.close();
+  }
+  assert.equal(sliceUtf8("Olá 😀", { maxBytes: 4 }).text, "Olá");
+  assert.equal(MCP_TOOL_MANIFEST.length, 5);
 
   // relembra/testing: the in-memory store behind the same API.
   const memory = createRelembra({ store: createMemoryStore(), policy });

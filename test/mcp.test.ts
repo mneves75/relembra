@@ -3,11 +3,23 @@
  * rendering tool (find, brief, wake) goes through the host's egress filter and is measured after
  * it, and a denying filter is a tool refusal.
  */
+
 import { describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { MAX_PENDING_REQUESTS, type McpHost, OVERLOADED, serveMcp } from "../src/cli/mcp.js";
+import {
+  listMcpTools,
+  MCP_DEFAULT_BUDGET_BYTES,
+  MCP_INSTRUCTIONS,
+  MCP_MAX_FIND_LIMIT,
+  MCP_SUPPORTED_VERSIONS,
+  MCP_TOOL_MANIFEST,
+} from "../src/mcp-manifest.js";
 import type { Principal } from "../src/model.js";
 import type { Carrier, EgressFilter, Exposure, Store } from "../src/ports.js";
-import { createRelembra, type Relembra } from "../src/relembra.js";
+import { createRelembra, MAX_FIND_LIMIT, type Relembra } from "../src/relembra.js";
+import { DEFAULT_BUDGET_BYTES } from "../src/render.js";
 import { createMemoryStore } from "../src/testing/index.js";
 import {
   call,
@@ -600,5 +612,152 @@ describe("a batch read before negotiation counts against the cap only if it can 
   });
 });
 
+describe("2025-03-26 batches obey MAX_PENDING_REQUESTS and backpressure weight", () => {
+  test("2025-03-26 batches exceeding MAX_PENDING_REQUESTS are refused with one -32600", async () => {
+    const oversized = JSON.stringify(Array.from({ length: MAX_PENDING_REQUESTS + 1 }, () => 0));
+    const huge = JSON.stringify(Array.from({ length: 1_000 }, () => 0));
+    const written = await behindHeldWrite([initialize("init", "2025-03-26"), oversized, huge]);
+    expect(written.filter(Array.isArray)).toEqual([]);
+    // biome-ignore lint/suspicious/noExplicitAny: checking JSON-RPC error envelope fields
+    const errors = (written as any[]).filter((r) => r.error?.code === -32600);
+    expect(errors).toHaveLength(2);
+    for (const err of errors) {
+      expect(err.id).toBeUndefined();
+      expect(err.error.message).toContain("batch too large");
+      expect(err.error.data).toEqual({ maxBatch: MAX_PENDING_REQUESTS });
+    }
+  });
+
+  test("2025-03-26 invalid-element batches count against unflushed backpressure", async () => {
+    const encoder = new TextEncoder();
+    const invalidBatch = `${JSON.stringify(Array.from({ length: MAX_PENDING_REQUESTS }, () => 0))}\n`;
+    let pulled = 0;
+    let releaseFirstWrite!: () => void;
+    const firstWriteHeld = new Promise<void>((resolve) => {
+      releaseFirstWrite = resolve;
+    });
+    let firstStarted!: () => void;
+    const onFirstStart = new Promise<void>((resolve) => {
+      firstStarted = resolve;
+    });
+    async function* input() {
+      yield encoder.encode(`${initialize("init", "2025-03-26")}\n`);
+      for (let i = 0; i < 10; i++) {
+        pulled++;
+        yield encoder.encode(invalidBatch);
+      }
+    }
+    let writes = 0;
+    const serving = serveMcp(
+      input(),
+      {
+        write: async () => {
+          writes++;
+          if (writes === 1) {
+            firstStarted();
+            await firstWriteHeld;
+          }
+        },
+        log: () => {},
+      },
+      host((text) => ({ allow: true, text })),
+    );
+    await onFirstStart;
+    await new Promise((r) => setTimeout(r, 30));
+    // One 64-element invalid batch saturates unflushed (64 >= MAX_PENDING_REQUESTS) and pauses
+    // reading before all 10 batches can queue.
+    expect(pulled).toBeLessThanOrEqual(2);
+    releaseFirstWrite();
+    await serving;
+    expect(writes).toBe(11);
+  });
+});
+
 const cancel = (requestId: string) =>
   JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId } });
+
+describe("MCP_TOOL_MANIFEST is zero-driver and drives every protocol revision", () => {
+  test("imports zero bare specifiers, Node modules, or storage drivers", () => {
+    const root = resolve(import.meta.dir, "..");
+    const entry = join(root, "src", "mcp-manifest.ts");
+    const seen = new Set<string>();
+    const bare = new Set<string>();
+    const pattern =
+      /\b(?:import|export)\b[^"'`;]*?\bfrom\s*["']([^"']+)["']|\bimport\s*\(?\s*["']([^"']+)["']/g;
+    const visit = (file: string) => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      for (const match of readFileSync(file, "utf8").matchAll(pattern)) {
+        const spec = match[1] ?? match[2] ?? "";
+        if (!spec.startsWith(".")) {
+          bare.add(spec);
+          continue;
+        }
+        const next = resolve(dirname(file), spec.replace(/\.js$/, ".ts"));
+        expect(existsSync(next)).toBe(true);
+        visit(next);
+      }
+    };
+    visit(entry);
+    expect([...bare]).toEqual([]);
+    expect([...seen]).toEqual([entry]);
+    expect(MCP_DEFAULT_BUDGET_BYTES).toBe(DEFAULT_BUDGET_BYTES);
+    expect(MCP_MAX_FIND_LIMIT).toBe(MAX_FIND_LIMIT);
+    expect(Object.isFrozen(MCP_TOOL_MANIFEST)).toBe(true);
+    expect(MCP_INSTRUCTIONS).toContain("<memory>");
+  });
+
+  test("listMcpTools matches serveMcp tools/list across every supported revision", async () => {
+    for (const version of MCP_SUPPORTED_VERSIONS) {
+      const messages =
+        version === "2026-07-28"
+          ? [request("list", "tools/list")]
+          : [initialize("init", version), legacyRequest("list", "tools/list")];
+      const encoder = new TextEncoder();
+      async function* input() {
+        for (const msg of messages) yield encoder.encode(`${msg}\n`);
+      }
+      let stdout = "";
+      await serveMcp(
+        input(),
+        {
+          write: async (line) => {
+            stdout += line;
+          },
+          log: () => {},
+        },
+        host((text) => ({ allow: true, text })),
+      );
+      const responses = parseResponses(
+        stdout,
+        version === "2026-07-28" ? {} : { legacyIds: ["init", "list"] },
+      );
+      const listed = responses.find((r) => r.id === "list")?.result as { tools?: unknown };
+      expect(listed?.tools).toEqual(listMcpTools(version));
+    }
+  });
+
+  test("tools/call invokes host.syncStore before executing a tool", async () => {
+    const order: string[] = [];
+    const baseStore = createMemoryStore();
+    const watchedHost: McpHost = {
+      ...host((text) => ({ allow: true, text }), baseStore),
+      syncStore: async () => {
+        order.push("syncStore");
+      },
+    };
+    const origNote = watchedHost.relembra.note.bind(watchedHost.relembra);
+    const relembraProxy = {
+      ...watchedHost.relembra,
+      note: async (...args: Parameters<Relembra<null>["note"]>) => {
+        order.push("note");
+        return origNote(...args);
+      },
+    };
+    await session(
+      { ...watchedHost, relembra: relembraProxy },
+      call(1, "note", { text: "Sync boundary check." }),
+    );
+    expect(order).toEqual(["syncStore", "note"]);
+  });
+});

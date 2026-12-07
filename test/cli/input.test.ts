@@ -156,7 +156,7 @@ describe("bad input, refused cleanly by the compiled binary", () => {
     const table = lines.slice(start + 1, usageAt).filter((line) => line.trim() !== "");
     const rows = new Map(
       table.map((line) => {
-        const match = /^ {2}([a-z]+) {2,}(\S.*)$/.exec(line);
+        const match = /^ {2}([a-z-]+) {2,}(\S.*)$/.exec(line);
         return [match?.[1] ?? line, match?.[2] ?? ""] as const;
       }),
     );

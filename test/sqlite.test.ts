@@ -1217,4 +1217,180 @@ describe("host callbacks and sqlite transactions", () => {
       blocker.close();
     }
   });
+
+  test("dataVersion tracks external commits and cooperatively completes pending WAL scrubs", async () => {
+    const dir = tempDir();
+    const path = join(dir.path, "store", "relembra.db");
+    const storeA = openSqliteStore({ path, busyTimeoutMs: 50 });
+    const storeB = openSqliteStore({ path, busyTimeoutMs: 50 });
+    const blocker = new DatabaseSync(path);
+    const relembraA = createRelembra<HostContext>({ store: storeA, policy: populatePolicy });
+    try {
+      const v0 = await storeB.dataVersion();
+      await relembraA.note({ user: "writer" }, { scope: SCOPE, text: "First secret.", provenance });
+      const v1 = await storeB.dataVersion();
+      expect(v1).not.toBe(v0);
+      // Repeated reads on storeB without external commits keep the same version.
+      expect(await storeB.dataVersion()).toBe(v1);
+
+      // Local write on storeB itself does not change SQLite's external data_version.
+      await storeB.transaction((tx) => tx.putFence({ key: "b-local", epoch: 1 }));
+      expect(await storeB.dataVersion()).toBe(v1);
+
+      // Hold a WAL snapshot so A's redaction leaves walScrubPending() true, then release blocker
+      // and commit from an external connection so storeB observes the commit via dataVersion() and
+      // cooperatively finishes the pending WAL scrub.
+      const toRedact = await relembraA.note(
+        { user: "writer" },
+        { scope: SCOPE, text: "Transient secret.", provenance },
+      );
+      blocker.exec("BEGIN DEFERRED");
+      blocker.prepare("SELECT count(*) FROM memories").get();
+      await relembraA.redact({ user: "writer" }, { memoryId: toRedact.id });
+      const vDuringRedact = await storeB.dataVersion();
+      expect(vDuringRedact).not.toBe(v1);
+      expect(await storeB.walScrubPending()).toBe(true);
+      blocker.exec("ROLLBACK");
+      blocker.close();
+
+      const external = new DatabaseSync(path);
+      try {
+        external.prepare("INSERT INTO fences (key, epoch) VALUES (?, ?)").run("ext-bump", 2);
+      } finally {
+        external.close();
+      }
+      const v2 = await storeB.dataVersion();
+      expect(v2).not.toBe(vDuringRedact);
+      expect(await storeB.walScrubPending()).toBe(false);
+    } finally {
+      if (blocker.isOpen) blocker.close();
+      await Promise.allSettled([storeA.close(), storeB.close()]);
+    }
+  });
+
+  test("dataVersion retries pending WAL scrub across same-version calls once blocker releases", async () => {
+    const dir = tempDir();
+    const path = join(dir.path, "store", "relembra.db");
+    const storeA = openSqliteStore({ path, busyTimeoutMs: 50 });
+    const storeB = openSqliteStore({ path, busyTimeoutMs: 50 });
+    const blocker = new DatabaseSync(path);
+    const relembraA = createRelembra<HostContext>({ store: storeA, policy: populatePolicy });
+    try {
+      const m = await relembraA.note(
+        { user: "writer" },
+        { scope: SCOPE, text: "Blocked once before retry.", provenance },
+      );
+      await storeB.dataVersion();
+      blocker.exec("BEGIN DEFERRED");
+      blocker.prepare("SELECT count(*) FROM memories").get();
+      await relembraA.redact({ user: "writer" }, { memoryId: m.id });
+      const vBlocked = await storeB.dataVersion();
+      expect(await storeB.walScrubPending()).toBe(true);
+      // Releasing the read snapshot does NOT advance PRAGMA data_version.
+      blocker.exec("ROLLBACK");
+      blocker.close();
+      const vAfterRelease = await storeB.dataVersion();
+      expect(vAfterRelease).toBe(vBlocked);
+      expect(await storeB.walScrubPending()).toBe(false);
+    } finally {
+      if (blocker.isOpen) blocker.close();
+      await Promise.allSettled([storeA.close(), storeB.close()]);
+    }
+  });
+
+  test("backup creates a self-contained owner-only copy free of redacted bytes, refusing existing targets and unresolved WAL scrubs", async () => {
+    const dir = tempDir();
+    const path = join(dir.path, "store", "relembra.db");
+    const store = openSqliteStore({ path, busyTimeoutMs: 50 });
+    const relembra = createRelembra<HostContext>({ store, policy: populatePolicy });
+    await relembra.note(
+      { user: "writer" },
+      { scope: SCOPE, text: "Kept memory in backup.", provenance },
+    );
+    const gone = await relembra.note(
+      { user: "writer" },
+      { scope: SCOPE, text: "Sensitive secret phrase removed before backup.", provenance },
+    );
+    await relembra.redact({ user: "writer" }, { memoryId: gone.id });
+
+    const dest = join(dir.path, "backups", "snap.db");
+    await store.backup(dest);
+    expect(existsSync(dest)).toBe(true);
+    expect(existsSync(`${dest}-wal`)).toBe(false);
+    expect(existsSync(`${dest}-shm`)).toBe(false);
+    if (OWNER_MODES) {
+      expect(statSync(dest).mode & 0o777).toBe(0o600);
+    }
+    const rawBackup = readFileSync(dest, "utf8");
+    expect(rawBackup).not.toContain("Sensitive secret phrase removed before backup.");
+    expect(rawBackup).toContain("Kept memory in backup.");
+
+    const reopened = openSqliteStore({ path: dest });
+    const recalled = await reopened.recall({ scopes: [SCOPE], limit: 10 });
+    expect(recalled.map((m) => m.revision.text)).toEqual(["Kept memory in backup."]);
+    await reopened.close();
+
+    // Refuses an existing file or dangling symlink without overwriting it.
+    writeFileSync(join(dir.path, "backups", "taken.db"), "preserve me");
+    await expect(store.backup(join(dir.path, "backups", "taken.db"))).rejects.toMatchObject({
+      code: "EEXIST",
+    });
+    expect(readFileSync(join(dir.path, "backups", "taken.db"), "utf8")).toBe("preserve me");
+    if (OWNER_MODES) {
+      const dangling = join(dir.path, "backups", "dangling.db");
+      symlinkSync(join(dir.path, "backups", "missing.db"), dangling);
+      await expect(store.backup(dangling)).rejects.toMatchObject({ code: "EEXIST" });
+    }
+
+    // Refuses backup with WalScrubError when a reader blocks post-redaction WAL scrub.
+    const held = await relembra.note(
+      { user: "writer" },
+      { scope: SCOPE, text: "Still in WAL while reader holds snapshot.", provenance },
+    );
+    const blocker = new DatabaseSync(path);
+    blocker.exec("BEGIN DEFERRED");
+    blocker.prepare("SELECT count(*) FROM memories").get();
+    try {
+      await relembra.redact({ user: "writer" }, { memoryId: held.id });
+      const blockedDest = join(dir.path, "backups", "blocked.db");
+      await expect(store.backup(blockedDest)).rejects.toBeInstanceOf(WalScrubError);
+      expect(existsSync(blockedDest)).toBe(false);
+    } finally {
+      blocker.exec("ROLLBACK");
+      blocker.close();
+      await store.close();
+    }
+  });
+
+  test("backup refuses publication when a concurrent redaction commits after VACUUM INTO snapshots an older revision", async () => {
+    const dir = tempDir();
+    const path = join(dir.path, "store", "relembra.db");
+    const store = openSqliteStore({ path, busyTimeoutMs: 500 });
+    const relembra = createRelembra<HostContext>({ store, policy: populatePolicy });
+    await relembra.note(
+      { user: "writer" },
+      { scope: SCOPE, text: "Concurrent secret text before race.", provenance },
+    );
+    // Warm up the enqueue queue before grabbing the external write lock.
+    await store.dataVersion();
+    const raceWriter = new DatabaseSync(path);
+    const raceDest = join(dir.path, "backups", "raced.db");
+    raceWriter.exec("BEGIN IMMEDIATE");
+    raceWriter.exec("UPDATE wal_scrub SET redacted = redacted + 1 WHERE id = 1");
+    const timer = setTimeout(() => {
+      raceWriter.exec("COMMIT");
+      raceWriter.close();
+    }, 30);
+    try {
+      await expect(store.backup(raceDest)).rejects.toBeInstanceOf(WalScrubError);
+      expect(existsSync(raceDest)).toBe(false);
+    } finally {
+      clearTimeout(timer);
+      if (raceWriter.isOpen) {
+        if (raceWriter.isTransaction) raceWriter.exec("ROLLBACK");
+        raceWriter.close();
+      }
+      await store.close();
+    }
+  });
 });

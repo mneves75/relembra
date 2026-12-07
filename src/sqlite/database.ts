@@ -329,22 +329,51 @@ function isTorn(error: unknown): boolean {
  *   closing one checkpoints the WAL into the main file and deletes the WAL and -shm.
  */
 function readOnlySchemaVersion(path: string, busyTimeoutMs: number): number {
+  return withReadOnlyConnection(path, busyTimeoutMs, schemaVersion);
+}
+
+/**
+ * Inspects an existing store through a strictly read-only SQLite connection (or in-memory WAL
+ * replay when only `-wal` exists), after validating file type, ownership, and owner-only mode.
+ * Never migrates schemas, creates WAL/SHM sidecars, or triggers a checkpoint.
+ */
+export function inspectReadOnlyDatabase<T>(
+  rawPath: string,
+  busyTimeoutMs: number,
+  inspect: (db: DatabaseSync) => T,
+): T {
+  const checkedTimeout = checkBusyTimeout(busyTimeoutMs);
+  const path = resolveStorePath(rawPath);
+  checkOwnerOnly(path);
+  try {
+    return withReadOnlyConnection(path, checkedTimeout, inspect);
+  } catch (error) {
+    if (isBusy(error)) throw new StoreBusyError(checkedTimeout, { cause: error });
+    throw error;
+  }
+}
+
+function withReadOnlyConnection<T>(
+  path: string,
+  busyTimeoutMs: number,
+  use: (db: DatabaseSync) => T,
+): T {
   const deadline = Date.now() + busyTimeoutMs;
   for (let delay = 1; ; delay = Math.min(delay * 2, 32)) {
-    // A -wal without its -shm: only a writer could rebuild the index, so the version comes from
+    // A -wal without its -shm: only a writer could rebuild the index, so the snapshot comes from
     // the image straight away. A read-only connection would refuse it on POSIX, but on Windows it
     // creates the -shm or answers SQLITE_PROTOCOL.
     const tryImage = () => {
       try {
-        return imageSchemaVersion(path);
+        return imageInspect(path, use);
       } catch (error) {
         if (isRetryableImageError(error) && Date.now() < deadline) return undefined;
         throw error;
       }
     };
     if (existsSync(`${path}-wal`) && !existsSync(`${path}-shm`)) {
-      const version = tryImage();
-      if (version !== undefined) return version;
+      const result = tryImage();
+      if (result !== undefined) return result;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
       continue;
     }
@@ -354,11 +383,11 @@ function readOnlySchemaVersion(path: string, busyTimeoutMs: number): number {
     try {
       db = new DatabaseSync(`${pathToFileURL(path).href}?${parameters}`, { readOnly: true });
       db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
-      return schemaVersion(db);
+      return use(db);
     } catch (error) {
       if (needsWriter(error)) {
-        const version = tryImage();
-        if (version !== undefined) return version;
+        const result = tryImage();
+        if (result !== undefined) return result;
       } else if (sidecars || !isTorn(error) || Date.now() >= deadline) {
         throw error;
       }
@@ -377,12 +406,11 @@ function isRetryableImageError(error: unknown): boolean {
 }
 
 /**
- * The schema version of the store as its committed WAL frames leave it, read from an in-memory
- * image. Reads the main file before the WAL so a concurrent checkpoint cannot overlay stale WAL
- * frames onto newer main pages. Refuses with StoreUnverifiedError when the image cannot be built
- * or read.
+ * Inspects the store as its committed WAL frames leave it, read from an in-memory image. Reads the
+ * main file before the WAL so a concurrent checkpoint cannot overlay stale WAL frames onto newer
+ * main pages. Refuses with StoreUnverifiedError when the image cannot be built or deserialized.
  */
-function imageSchemaVersion(path: string): number {
+function imageInspect<T>(path: string, use: (db: DatabaseSync) => T): T {
   const main = readFileSync(path);
   let wal: Uint8Array;
   try {
@@ -391,21 +419,26 @@ function imageSchemaVersion(path: string): number {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") wal = new Uint8Array();
     else throw error;
   }
-  const image = walImage(main, wal);
-  if (image === undefined) throw new StoreUnverifiedError(path);
-  if (image.length === 0) return 0;
-  const memory = new DatabaseSync(":memory:");
+  let memory: DatabaseSync | undefined;
+  let imageReady = false;
   try {
-    const copy = new Uint8Array(image);
-    // Header bytes 18 and 19 say WAL (2); the in-memory image has no WAL, so it reads as rollback.
-    if (copy.length >= 20) copy.fill(1, 18, 20);
-    memory.deserialize(copy);
-    return schemaVersion(memory);
+    const image = walImage(main, wal);
+    if (image === undefined) throw new StoreUnverifiedError(path);
+    memory = new DatabaseSync(":memory:");
+    if (image.length > 0) {
+      const copy = new Uint8Array(image);
+      // Header bytes 18 and 19 say WAL (2); the in-memory image has no WAL, so it reads as rollback.
+      if (copy.length >= 20) copy.fill(1, 18, 20);
+      memory.deserialize(copy);
+    }
+    imageReady = true;
+    return use(memory);
   } catch (error) {
     if (error instanceof StoreUnverifiedError) throw error;
-    throw new StoreUnverifiedError(path, { cause: error });
+    if (!imageReady) throw new StoreUnverifiedError(path, { cause: error });
+    throw error;
   } finally {
-    memory.close();
+    memory?.close();
   }
 }
 

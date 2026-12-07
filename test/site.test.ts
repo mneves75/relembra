@@ -196,6 +196,173 @@ describe("site: the browser bundle", () => {
     await memory.redact("owner", { memoryId: first.id });
     const after = await memory.wake("a", { scope: "projeto-a" });
     expect(after.text).not.toContain("TZ=UTC");
+
+    // Wave 3 browser exports: UTF-8 range slicing, opaque scope-bound cursor, zero-driver manifest.
+    const sample = "Migração de sexta — revisão UTF-8 🧪😀";
+    const s1 = lib.sliceUtf8(sample, { offsetBytes: 0, maxBytes: 16 });
+    expect(s1.byteLength).toBeLessThanOrEqual(16);
+    expect(s1.truncatedAfter).toBe(true);
+    expect(s1.text.isWellFormed()).toBe(true);
+    const cursor = lib.encodeEventCursor({ seq: 1, scopes: ["projeto-a"] });
+    expect(cursor).toMatch(/^rlmc1_/);
+    expect(lib.decodeEventCursor(cursor, ["projeto-a"])).toBe(1);
+    expect(lib.MCP_TOOL_MANIFEST.map((m) => m.name)).toEqual([
+      "note",
+      "find",
+      "brief",
+      "wake",
+      "retract",
+    ]);
+    expect(lib.listMcpTools("2025-03-26")).toHaveLength(5);
+  });
+
+  test("the #fatia instrument and WebMCP redact_demo contract fail closed even without DOM markers", async () => {
+    const html = readFileSync(join(site, "index.html"), "utf8");
+    expect(html).toContain('id="fatia"');
+    expect(html).toContain('data-erase-act="redact" data-agent-confirm="explicit"');
+
+    const libBundle = await buildSiteBundle();
+    const script = await buildSiteScript();
+    const fakeEl = () => ({
+      className: "",
+      textContent: "",
+      value: "",
+      dataset: {},
+      style: { setProperty: () => {} },
+      classList: { toggle: () => {} },
+      setAttribute: () => {},
+      getAttribute: () => null,
+      removeAttribute: () => {},
+      addEventListener: () => {},
+      append: () => {},
+      replaceChildren: () => {},
+    });
+    const fakeDoc = {
+      documentElement: { lang: "pt-BR" },
+      title: "",
+      querySelector: (selector: string) =>
+        selector.includes("redact")
+          ? null
+          : { ...fakeEl(), value: selector.includes("slice") ? "36" : "600" },
+      querySelectorAll: () => [],
+      addEventListener: () => {},
+      createElement: () => fakeEl(),
+    };
+    const registered: string[] = [];
+    const sandbox: Record<string, unknown> = {
+      document: fakeDoc,
+      TextEncoder,
+      TextDecoder,
+      URL,
+      navigator: {
+        language: "pt-BR",
+        modelContext: {
+          provideContext: ({ tools }: { tools: { name: string }[] }) => {
+            registered.push(...tools.map((t) => t.name));
+          },
+        },
+      },
+      structuredClone,
+      crypto: { randomUUID: () => crypto.randomUUID() },
+      setTimeout,
+      clearTimeout,
+    };
+    sandbox["window"] = sandbox;
+    runInNewContext(`${libBundle}\n${script}`, sandbox);
+    const agent = sandbox["relembraAgent"] as {
+      tools: readonly { name: string; inputSchema: { required?: readonly string[] } }[];
+      act: (name: string, args?: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    };
+    expect(agent).toBeDefined();
+    expect(registered).toContain("redact_demo");
+    const redactTool = agent.tools.find((t) => t.name === "redact_demo");
+    expect(redactTool?.inputSchema.required).toEqual(["confirm"]);
+    // Even with querySelector() returning null (no DOM attribute present), redact_demo refuses.
+    expect(await agent.act("redact_demo", {})).toEqual({
+      ok: false,
+      error: "confirmation-required",
+    });
+    expect(await agent.act("redact_demo", { confirm: false })).toEqual({
+      ok: false,
+      error: "confirmation-required",
+    });
+    // Wait briefly for startWorlds() async seeding so utf8_slice_demo exercises exportJsonlPage.
+    await new Promise((r) => setTimeout(r, 40));
+    interface SliceDemoResult {
+      readonly ok: boolean;
+      readonly slice: { readonly nextOffset?: number; readonly totalBytes: number };
+      readonly cursor: string | null;
+      readonly hasMore: boolean;
+    }
+    const page1 = (await agent.act("utf8_slice_demo", {
+      offsetBytes: 1,
+      maxBytes: 16,
+    })) as unknown as SliceDemoResult;
+    expect(page1.ok).toBe(true);
+    expect(page1.slice.nextOffset).toBeGreaterThan(0);
+    expect(typeof page1.cursor).toBe("string");
+    expect(page1.cursor).toMatch(/^rlmc1_/);
+    expect(page1.hasMore).toBe(true);
+    const page2 = (await agent.act("utf8_slice_demo", {
+      offsetBytes: page1.slice.nextOffset,
+      maxBytes: 16,
+      after: page1.cursor,
+    })) as unknown as SliceDemoResult;
+    expect(page2.ok).toBe(true);
+    expect(page2.cursor).not.toBe(page1.cursor);
+
+    // Malformed / out-of-range agent arguments clamp safely or fail closed; snapshot is read-only.
+    expect(
+      await (agent.act as (n: string, a: unknown) => Promise<Record<string, unknown>>)(
+        "wake_preview",
+        null,
+      ),
+    ).toMatchObject({ ok: true });
+    expect(await agent.act("wake_preview", { budgetBytes: Number.NaN })).toMatchObject({
+      ok: true,
+      budgetBytes: 600,
+    });
+    expect(await agent.act("utf8_slice_demo", { maxBytes: 1, offsetBytes: -5 })).toMatchObject({
+      ok: true,
+    });
+    const snap = (agent as unknown as { snapshot: () => Record<string, unknown> }).snapshot();
+    expect(snap["redactRequiresConfirm"]).toBe(false);
+
+    // document.modelContext (Chrome 152+) takes precedence and rejected promises are swallowed safely.
+    const docRegistered: string[] = [];
+    const docSandbox: Record<string, unknown> = {
+      document: {
+        ...fakeDoc,
+        modelContext: {
+          registerTool: (tool: { name: string }) => {
+            docRegistered.push(tool.name);
+            return Promise.reject(new Error("simulated host rejection"));
+          },
+        },
+      },
+      TextEncoder,
+      TextDecoder,
+      URL,
+      navigator: {
+        language: "pt-BR",
+        modelContext: {
+          provideContext: () => {
+            throw new Error(
+              "should not call navigator.modelContext when document.modelContext exists",
+            );
+          },
+        },
+      },
+      structuredClone,
+      crypto: { randomUUID: () => crypto.randomUUID() },
+      setTimeout,
+      clearTimeout,
+    };
+    docSandbox["window"] = docSandbox;
+    runInNewContext(`${libBundle}\n${script}`, docSandbox);
+    expect(docRegistered).toHaveLength(5);
+    expect(docRegistered).toContain("redact_demo");
+    await new Promise((r) => setTimeout(r, 20));
   });
 
   test("the hero's save is idempotent: the same text in the same scope is one memory", async () => {
@@ -622,8 +789,8 @@ describe("site: the page", () => {
   test("every focusable code block has a name in both languages", async () => {
     const all = await elements(html);
     const blocks = all.filter((el) => el.tag === "pre" && el.attrs.has("tabindex"));
-    // positive control: the try-it line, the four commands and the note's output
-    expect(blocks.length).toBe(6);
+    // positive control: the try-it line, the four commands, the note's output and the UTF-8 slice box
+    expect(blocks.length).toBe(7);
     const unnamed = blocks.filter((el) => {
       const pt = el.attrs.get("data-label-pt") ?? "";
       const en = el.attrs.get("data-label-en") ?? "";

@@ -114,7 +114,7 @@ store adapters    memory (tests) · sqlite (node:sqlite, works in Node and Bun) 
     copies: they live in scopes with their own owners.
   - SQLite runs with `secure_delete` on and truncates the WAL after a redaction commits; a
     truncation a reader blocks is recorded durably, read by every handle on the file, and retried
-    at the next commit, close or open.
+    at the next commit, `dataVersion()` / MCP tool boundary check, close or open.
   - Postgres removes the text from every row and index entry relembra keeps, in the redaction's
     transaction. It cannot reach what Postgres itself keeps: old row versions stay in the table
     and index files until VACUUM reclaims them (and VACUUM marks the space free without
@@ -155,7 +155,9 @@ store adapters    memory (tests) · sqlite (node:sqlite, works in Node and Bun) 
 
 - **sqlite:** `node:sqlite` with WAL and transactions. Find reads the term index (exact
   statistics, so no prefilter changes a score); wake and brief read every live memory in the
-  readable scopes, never prefiltered by text. Measured on 2026-10-30: the same code
+  readable scopes, never prefiltered by text; `dataVersion()` exposes external commit detection and
+  cooperative WAL scrub retry; `backup(destPath)` writes owner-only `VACUUM INTO` snapshots guarded
+  across a `BEGIN IMMEDIATE` redaction check and atomic `linkSync` publication. Measured on 2026-10-30: the same code
   runs on Node 26 and Bun 1.4.4, and compiles with `bun compile`.
 - **postgres:** takes a minimal `SqlClient` (`query`, `transaction`) from the host, so it adds no
   driver dependency; the README shows the wrappers for Bun's SQL, `pg` and `postgres.js`. The
@@ -215,8 +217,8 @@ store adapters    memory (tests) · sqlite (node:sqlite, works in Node and Bun) 
   the carrier `mcp:<random UUID>`, one per server process; the CLI has no hook, so they stay
   pending until a library host delivers them, and nothing claims a client deleted anything.
 - **The CLI** (`init, note, find, recall, wake, brief, zoom, retract, redact, supersede,
-  pending, sweep, summarize, check, import, export, hook, mcp, help`), whose `hook` command is the
-  session-start hook (`docs/CLI.md`).
+  pending, sweep, summarize, check, doctor, mcp-config, import, export, hook, mcp, help`), whose `hook` command is the
+  session-start hook and `doctor` runs strictly read-only store diagnostics (`docs/CLI.md`).
 - **Import:** OptMem's `LOG.txt`, read from its public documentation only (reading a data format
   copies no code), and relembra's own JSONL export; both idempotent, neither grants `owner`
   trust or pins (`FORMAT.md`).

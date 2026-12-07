@@ -16,6 +16,7 @@ import {
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, test } from "node:test";
+import { decodeEventCursor, exportJsonlPage, MCP_TOOL_MANIFEST, sliceUtf8 } from "relembra";
 import { openSqliteStore, SchemaTooNewError } from "relembra/sqlite";
 import { createMemoryStore, storeConformanceCases } from "relembra/testing";
 import { createOwnerOnly, OWNER_MODES, openDatabase, walInHeader } from "../src/sqlite/database.js";
@@ -135,7 +136,26 @@ test("a store created under node is owner-only and keeps what it wrote", async (
     }
     const reopened = openSqliteStore({ path });
     assert.deepEqual(await reopened.recall({ scopes: ["node/smoke"], limit: 5 }), [noted]);
+    await reopened.backup(join(dir.path, "backups", "node-smoke.db"));
+    assert.ok(existsSync(join(dir.path, "backups", "node-smoke.db")));
+    assert.ok((await reopened.dataVersion()) >= 0);
+    const page = await exportJsonlPage(
+      reopened,
+      {
+        id: "p",
+        readable: ["node/smoke"],
+        writable: [],
+        promotable: [],
+        owned: ["node/smoke"],
+      },
+      { limit: 1 },
+    );
+    assert.equal(page.hasMore, false);
+    assert.equal(sliceUtf8("Ação 😀.", { maxBytes: 5 }).text, "Açã");
+    assert.equal(sliceUtf8("😀A", { offsetBytes: 1, maxBytes: 4 }).nextOffset, 4);
+    assert.equal(MCP_TOOL_MANIFEST.length, 5);
     await reopened.close();
+    void decodeEventCursor;
   } finally {
     dir.remove();
   }

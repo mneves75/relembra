@@ -3,7 +3,35 @@
 All notable changes to relembra. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## [1.0.0-beta.15] - 2026-12-07
+
+### Library & Store APIs
+
+- Added `sliceUtf8` / `MIN_UTF8_RANGE_BYTES` (`src/utf8-range.ts`): UTF-8 scalar-aligned slicing
+  with downward start alignment, `ignoreBOM: true`, lone-surrogate/invalid-budget checks, and
+  `nextOffset` continuation.
+- Added opaque scope-bound `rlmc1_` event cursors (`encodeEventCursor`, `decodeEventCursor`,
+  `CursorError`), keyset pushdown (`afterSeq` / `limit`) on SQLite, Postgres, and Memory stores,
+  `exportJsonlPage` in `relembra`, and `relembra export --after <cursor> --limit <n>` in the CLI.
+- Extracted zero-import, deep-frozen `MCP_TOOL_MANIFEST`, `MCP_INSTRUCTIONS`, and `listMcpTools`
+  (`src/mcp-manifest.ts`) covering all five protocol revisions (`2024-11-05` through `2026-07-28`),
+  exported directly from `relembra`.
+- Added `SqliteStore.dataVersion()` with persistent pending-scrub retry tracking across external
+  commits and read-snapshot releases (wired into `relembra mcp` at every `tools/call` boundary),
+  and linearizable owner-only `SqliteStore.backup(destPath)` (`VACUUM INTO` inside `0700` /
+  protected-ACL staging verified under `BEGIN IMMEDIATE` before atomic `linkSync`).
+
+### CLI, Site & Test Isolation
+
+- Added `relembra mcp-config [--env-vars]` and strictly read-only `relembra doctor` (using
+  `inspectReadOnlyDatabase` with `?mode=ro&readonly_shm=1` / `?mode=ro&immutable=1` / in-memory
+  `walImage` replay so missing, older-schema, or WAL-blocked stores are never created or mutated).
+- Upgraded `site/` into a 2×2 demo grid (`#fatia` live UTF-8 slicing + `exportJsonlPage` cursor
+  pagination), WebMCP registration (`document.modelContext` + `navigator.modelContext` +
+  `window.relembraAgent`) with unconditional `confirm === true` gating on `redact_demo`, and clean
+  `relembra mcp-config` onboarding defaults within the 131,000-byte first-load budget.
+- Added unconditional `test/preload.ts` (`bunfig.toml`) so unit tests isolate `RELEMBRA_HOME` /
+  `HOME` / `RELEMBRA_SCOPE` before any test file loads.
 
 ### Performance
 
@@ -35,6 +63,19 @@ and the project uses [Semantic Versioning](https://semver.org/).
   `7.1.2`, resolving `GHSA-ghv9-86vm-4v8m` (`bun audit`: 0 vulnerabilities across 135 packages).
 - CLI MCP server: retained store ownership until `serveStdio` completes so stdin errors still run
   `store.close()` and final SQLite WAL scrubbing.
+- Security audit (`docs/security/AUDIT-2026-12.md`): six-phase audit completed on `1.0.0-beta.15`
+  (`RLM-2026-12-01`..`03` fixed before release).
+- CLI scope: read `.git` / `commondir` pointer files non-blockingly with a 64 KiB cap
+  (`MAX_GITFILE_BYTES`), reject NUL bytes, resolve symlinks cleanly (`realpathSync.native`), and
+  extend `hostGit` enclosing-checkout fencing across `.git` directory symlinks, regular
+  `.git/commondir` directories, and ancestors of linked worktrees' main checkouts.
+- CLI MCP: enforce `2025-03-26` `MAX_PENDING_REQUESTS` batch size (`-32600`, `maxBatch: 64`) and
+  weighted backpressure for invalid batch elements, and wire cooperative `dataVersion()` WAL scrub
+  sync on `tools/call`.
+- SQLite `walImage`: linear two-pass WAL replay capped at `mainPages + committedFrames + 1`, with
+  handle cleanup on `imageSchemaVersion` failure.
+- Site assemble script: stage tarball extraction via a temporary tar file without shell pipe
+  masking.
 - Windows store creation: validated all existing ancestors under the creation mutex before adopting
   a concurrently created store file, and prefixed all PowerShell script globals with `$G_` and
   helpers with `F_` to prevent case-insensitive local or built-in alias shadowing.
@@ -551,6 +592,7 @@ table of `docs/specs/IMPLEMENTATION-PLAN.md`. Known residuals are documented in 
 (import id existence) and `docs/CLI.md` (same-user trust model). Report vulnerabilities as
 [SECURITY.md](SECURITY.md) describes.
 
+[1.0.0-beta.15]: https://github.com/mneves75/relembra/releases/tag/v1.0.0-beta.15
 [1.0.0-beta.14]: https://github.com/mneves75/relembra/releases/tag/v1.0.0-beta.14
 [1.0.0-beta.13]: https://github.com/mneves75/relembra/releases/tag/v1.0.0-beta.13
 [1.0.0-beta.12]: https://github.com/mneves75/relembra/releases/tag/v1.0.0-beta.12

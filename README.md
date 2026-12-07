@@ -25,7 +25,7 @@ and storage (an adapter). relembra enforces the rules:
 - **Measured.** An evaluation harness with leak, scope, retrieval and wake-coverage gates, plus
   controls that must fail. Results: [docs/eval/](docs/eval/).
 
-Version: 1.0.0-beta.14, a beta ([changelog](CHANGELOG.md),
+Version: 1.0.0-beta.15, a beta ([changelog](CHANGELOG.md),
 [releases](https://github.com/mneves75/relembra/releases)). Release procedure:
 [docs/RELEASE.md](docs/RELEASE.md).
 Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -57,8 +57,8 @@ Entry points:
 
 | Import | What |
 |---|---|
-| `relembra` | `createRelembra`, `advanceFence`, `exportJsonl`, `importJsonl`, `importOptmem`, `integrationOpId`, `identityEgress`, the error types and the domain types |
-| `relembra/sqlite` | `openSqliteStore`, the SQLite adapter (`node:sqlite`) |
+| `relembra` | `createRelembra`, `advanceFence`, `exportJsonl`, `exportJsonlPage`, `importJsonl`, `importOptmem`, `integrationOpId`, `identityEgress`, `sliceUtf8`, `encodeEventCursor`, `decodeEventCursor`, `MCP_TOOL_MANIFEST`, `listMcpTools`, the error types and the domain types |
+| `relembra/sqlite` | `openSqliteStore`, the SQLite adapter (`node:sqlite`, including `dataVersion` and `backup`) |
 | `relembra/postgres` | `openPostgresStore`, the Postgres adapter over a SQL client the host passes |
 | `relembra/pi-durable` | `createMemoryExtension`, memory tools for a pi-durable Harness |
 | `relembra/testing` | an in-memory store and the conformance suite a store adapter must pass |
@@ -245,9 +245,10 @@ has a checksum and no attestation.
 
 Before replacing an installed executable, retain a backup and its hash. Verify installed bytes
 against the release checksum and export metadata from a disposable store
-(`relembra: "1.0.0-beta.14"`); `relembra --version` prints the version the binary was built as. The [release procedure](docs/RELEASE.md) covers isolated checks and
+(`relembra: "1.0.0-beta.15"`); `relembra --version` prints the version the binary was built as. The [release procedure](docs/RELEASE.md) covers isolated checks and
 rollback without opening a live memory store. After verification, `relembra init` prints the
-session hook for your agent.
+session hook and `relembra mcp-config` prints MCP client config JSON; `relembra doctor` inspects
+runtime, fenced git discovery, scope resolution, MCP defaults and read-only SQLite diagnostics.
 
 To build it yourself, run `bun run build:cli` from a clone with the pinned Bun
 (`build/bun-toolchain.txt`); it writes `bin/relembra` (`relembra.exe` on Windows) and

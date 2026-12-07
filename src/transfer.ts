@@ -3,6 +3,7 @@
  * host's policy gave: an export is the owner view of the scopes it names, and an import replays
  * events into scopes the principal owns.
  */
+import { decodeEventCursor, encodeEventCursor } from "./cursor.js";
 import {
   type GuardRule,
   IdentifierError,
@@ -108,9 +109,24 @@ export interface ImportOptions {
   readonly clock?: Clock;
 }
 
+/** Maximum events returned per paged JSONL export call. */
+export const MAX_EXPORT_PAGE_LIMIT = MAX_IMPORT_EVENTS;
+
 export interface ExportInput {
   /** One scope to export; every scope the principal owns when absent. */
-  readonly scope?: Scope;
+  readonly scope?: Scope | undefined;
+  /** Opaque cursor returned as `nextCursor` by an earlier page over the same scope set. */
+  readonly after?: string | undefined;
+  /** Maximum events to return on this page (positive safe integer up to MAX_EXPORT_PAGE_LIMIT). */
+  readonly limit?: number | undefined;
+}
+
+export interface ExportPage {
+  readonly header: ExportHeader;
+  readonly events: readonly Event[];
+  readonly jsonl: string;
+  readonly nextCursor: string | undefined;
+  readonly hasMore: boolean;
 }
 
 /** A line an import left out because its text broke a guard rule. Never carries the text. */
@@ -136,24 +152,39 @@ export interface ImportReport {
 }
 
 /**
- * The JSONL export of `scope`, or of every scope the principal owns: a header line, then every
- * event of those scopes in seq order, as the store holds them, so a redacted memory appears only
- * in its tombstone form. Each line ends with `\n`. Needs ownership of every exported scope, since
- * the export shows retracted and redacted memories (ScopeDeniedError `own`).
+ * One page of a scope-owned JSONL export: a header line plus up to `limit` events strictly after
+ * the opaque cursor `after`, in seq order. Authorizes ownership before decoding `after`.
  */
-export async function exportJsonl(
+export async function exportJsonlPage(
   store: Store,
   principal: Principal,
   input: ExportInput = {},
-): Promise<string> {
-  const { scope } = input;
+): Promise<ExportPage> {
+  const { scope, after, limit } = input;
   const owned = checkPrincipal(principal).owned ?? [];
   // Each scope once: an import refuses a header that names a scope twice.
   const scopes = scope === undefined ? [...new Set(owned)] : [scope];
   if (scopes.length === 0 || scopes.some((exported) => !owned.includes(exported))) {
     throw new ScopeDeniedError("own");
   }
-  const events = await store.events({ scopes });
+  if (
+    limit !== undefined &&
+    (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_EXPORT_PAGE_LIMIT)
+  ) {
+    throw new RangeError(`export limit must be an integer from 1 to ${MAX_EXPORT_PAGE_LIMIT}`);
+  }
+  const afterSeq = after === undefined ? 0 : decodeEventCursor(after, scopes);
+  const fetched = await store.events({
+    scopes,
+    ...(afterSeq > 0 ? { afterSeq } : {}),
+    ...(limit === undefined ? {} : { limit: limit + 1 }),
+  });
+  const filtered = afterSeq > 0 ? fetched.filter((event) => event.seq > afterSeq) : fetched;
+  const hasMore = limit !== undefined && filtered.length > limit;
+  const events = hasMore ? filtered.slice(0, limit) : filtered;
+  const last = events.at(-1);
+  const nextCursor =
+    hasMore && last !== undefined ? encodeEventCursor({ seq: last.seq, scopes }) : undefined;
   const header: ExportHeader = {
     export: "relembra",
     format: events.reduce((newest, event) => Math.max(newest, event.format), EVENT_FORMAT),
@@ -165,7 +196,22 @@ export async function exportJsonl(
     header,
     ...events.map(({ format, kind, seq, ...rest }) => ({ format, kind, seq, ...rest })),
   ];
-  return lines.map((line) => `${JSON.stringify(line)}\n`).join("");
+  const jsonl = lines.map((line) => `${JSON.stringify(line)}\n`).join("");
+  return { header, events, jsonl, nextCursor, hasMore };
+}
+
+/**
+ * The JSONL export of `scope`, or of every scope the principal owns: a header line, then every
+ * event of those scopes in seq order, as the store holds them, so a redacted memory appears only
+ * in its tombstone form. Each line ends with `\n`. Needs ownership of every exported scope, since
+ * the export shows retracted and redacted memories (ScopeDeniedError `own`).
+ */
+export async function exportJsonl(
+  store: Store,
+  principal: Principal,
+  input: ExportInput = {},
+): Promise<string> {
+  return (await exportJsonlPage(store, principal, input)).jsonl;
 }
 
 /**

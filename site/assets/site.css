@@ -594,8 +594,8 @@ select {
 }
 @media (min-width: 1024px) {
   .trio {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 40px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 48px 40px;
   }
 }
 .panel {
@@ -649,6 +649,11 @@ select {
 @container (min-width: 560px) {
   .demo__acts {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@container (min-width: 360px) {
+  #fatia .demo__acts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 

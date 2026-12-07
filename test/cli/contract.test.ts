@@ -38,7 +38,7 @@ function documentedCommands(
   const commands = new Map<string, { name: string; value: boolean }[]>();
   const parts = text.split("\n### ").slice(1);
   for (const part of parts) {
-    const name = /^`relembra ([a-z]+)`/.exec(part)?.[1];
+    const name = /^`relembra ([a-z-]+)`/.exec(part)?.[1];
     if (name === undefined) throw new Error(`docs/CLI.md has a malformed command heading: ${part}`);
     commands.set(name, firstCells(part).map(parseFlag));
   }

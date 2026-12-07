@@ -71,7 +71,7 @@ the pressed one is filled with `--ink`. Hairline rules separate content instead 
 ## Layout
 
 `.wrap` is `min(1240px, 100% - 2 * var(--gutter))` with `--gutter: clamp(20px, 4vw, 48px)`.
-Sections pad `clamp(48px, 5vw, 72px)` top and bottom. Three demos sit in one row from 1024px
+Sections pad `clamp(48px, 5vw, 72px)` top and bottom. Four demos (Drawers, Wake, Erase, and UTF-8 Slice & Cursor) sit in a 2×2 grid from 1024px
 (`.trio`), stacked below; install and "what ships" are 7/5 splits from 1024px. The demo panels
 are container-query containers (`.demo`): from 560px the drawers and the erase actions go into a
 row.

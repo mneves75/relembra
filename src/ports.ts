@@ -288,9 +288,13 @@ export interface StoreTransaction {
   putCheckpoint(checkpoint: ImportCheckpoint): Promise<void>;
 }
 
-/** What events reads: every committed event in `scopes`. */
+/** What events reads: committed events in `scopes`, optionally paged after `afterSeq`. */
 export interface StoreEventsQuery {
   readonly scopes: readonly Scope[];
+  /** Return only events strictly after this seq when set. */
+  readonly afterSeq?: number | undefined;
+  /** Maximum events to return when set. */
+  readonly limit?: number | undefined;
 }
 
 /** The place memories persist. */

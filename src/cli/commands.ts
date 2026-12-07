@@ -164,11 +164,28 @@ export const COMMANDS: readonly CommandSpec[] = [
     usage: "relembra mcp",
   },
   {
+    name: "mcp-config",
+    summary: "Print the MCP stdio configuration snippet for clients",
+    positionals: "none",
+    flags: [{ name: "--env-vars", value: false }],
+    usage: "relembra mcp-config [--env-vars]",
+  },
+  {
+    name: "doctor",
+    summary: "Inspect runtime, git, scope and store diagnostics",
+    positionals: "none",
+    flags: [],
+    usage: "relembra doctor",
+  },
+  {
     name: "export",
     summary: "Print the scope's events as JSON Lines",
     positionals: "none",
-    flags: [],
-    usage: "relembra export",
+    flags: [
+      { name: "--after", value: true },
+      { name: "--limit", value: true },
+    ],
+    usage: "relembra export [--after cursor] [--limit n]",
   },
   {
     name: "import",

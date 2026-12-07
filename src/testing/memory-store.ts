@@ -258,9 +258,13 @@ export function createMemoryStore(): Store {
       return run;
     },
 
-    async events({ scopes }) {
+    async events({ scopes, afterSeq, limit }) {
       const readable = new Set(scopes);
-      return committed.events.filter((event) => readable.has(event.scope));
+      let list = committed.events.filter(
+        (event) => readable.has(event.scope) && (afterSeq === undefined || event.seq > afterSeq),
+      );
+      if (limit !== undefined) list = list.slice(0, limit);
+      return list;
     },
 
     async liveMemories({ scopes }) {
