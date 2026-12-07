@@ -61,6 +61,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
   change which commit the dispatch publishes.
 - Updated transitive devDependency `cross-spawn` (`@modelcontextprotocol/client`) from `7.0.6` to
   `7.1.2`, resolving `GHSA-ghv9-86vm-4v8m` (`bun audit`: 0 vulnerabilities across 135 packages).
+- Updated devDependency override `ws` from `8.21.0` to `8.23.1`, resolving `GHSA-37g9-w4hg-h9qr`
+  (`bun audit --json`: 0 vulnerabilities).
 - CLI MCP server: retained store ownership until `serveStdio` completes so stdin errors still run
   `store.close()` and final SQLite WAL scrubbing.
 - Security audit (`docs/security/AUDIT-2026-12.md`): six-phase audit completed on `1.0.0-beta.15`
