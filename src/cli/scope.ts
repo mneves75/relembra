@@ -302,13 +302,22 @@ function isValidDotGit(dir: string): boolean {
 /** Ceiling on `.git` and `commondir` pointer files read before invoking git (paths are far smaller). */
 const MAX_GITFILE_BYTES = 64 * 1024;
 
+const oversizedPointer = () =>
+  new CliError(
+    "no-scope",
+    "no scope: git pointer file exceeds 64 KiB; set RELEMBRA_SCOPE",
+    "git-failed",
+  );
+
 /**
  * The text of the regular file at `path` (a symlink to one is followed), or undefined for anything
- * else: missing, unreadable, oversized, a folder, a FIFO, a device. The open does not block and
- * the type is checked on the open descriptor, which is what is read, so a FIFO swapped in after
- * any earlier check cannot hang the lookup before git's timeout applies. Reads are capped at
- * `MAX_GITFILE_BYTES` bytes so a large regular `.git` file cannot exhaust memory. No error leaves
- * it, the close's included.
+ * else: missing, unreadable, a folder, a FIFO, a device. Regular pointer files larger than
+ * `MAX_GITFILE_BYTES` fail closed with `CliError("no-scope", ..., "git-failed")` so an oversized
+ * padded pointer cannot skip `mainCheckout` fencing. The open does not block and the type is checked
+ * on the open descriptor, which is what is read, so a FIFO swapped in after any earlier check
+ * cannot hang the lookup before git's timeout applies. Reads are capped at `MAX_GITFILE_BYTES`
+ * bytes so a large regular `.git` file cannot exhaust memory. No error leaves it, the close's
+ * included.
  */
 function readRegular(path: string): string | undefined {
   let fd: number;
@@ -319,7 +328,8 @@ function readRegular(path: string): string | undefined {
   }
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > MAX_GITFILE_BYTES) return undefined;
+    if (!stat.isFile()) return undefined;
+    if (stat.size > MAX_GITFILE_BYTES) throw oversizedPointer();
     const buffer = Buffer.allocUnsafe(MAX_GITFILE_BYTES + 1);
     let offset = 0;
     while (offset < buffer.length) {
@@ -327,9 +337,10 @@ function readRegular(path: string): string | undefined {
       if (read === 0) break;
       offset += read;
     }
-    if (offset > MAX_GITFILE_BYTES) return undefined;
+    if (offset > MAX_GITFILE_BYTES) throw oversizedPointer();
     return buffer.subarray(0, offset).toString("utf8");
-  } catch {
+  } catch (error) {
+    if (error instanceof CliError) throw error;
     return undefined;
   } finally {
     try {

@@ -277,6 +277,8 @@ describe("site: the browser bundle", () => {
     expect(registered).toContain("redact_demo");
     const redactTool = agent.tools.find((t) => t.name === "redact_demo");
     expect(redactTool?.inputSchema.required).toEqual(["confirm"]);
+    expect(Object.isFrozen(agent.tools[0]?.inputSchema)).toBe(true);
+    expect(Object.isFrozen(redactTool?.inputSchema.required)).toBe(true);
     // Even with querySelector() returning null (no DOM attribute present), redact_demo refuses.
     expect(await agent.act("redact_demo", {})).toEqual({
       ok: false,

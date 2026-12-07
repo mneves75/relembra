@@ -884,4 +884,59 @@ describe("scope comes from the git project and the OS user, or RELEMBRA_SCOPE, n
       refusedFast(dir, "git-failed");
     },
   );
+
+  posixCliTest(
+    "oversized newline-padded .git or commondir pointer files fail closed without running unfenced git",
+    () => {
+      const base = join(dirname(box.repo), "oversized-fence");
+      const main = join(base, "main");
+      gitInit(main);
+      git(main, "commit", "-q", "--allow-empty", "-m", "init");
+
+      const wtDotgit = join(base, "wt-dotgit");
+      const wtCommon = join(base, "wt-common");
+      const wtClean = join(base, "wt-clean");
+      git(main, "worktree", "add", "-q", wtDotgit);
+      git(main, "worktree", "add", "-q", wtCommon);
+      git(main, "worktree", "add", "-q", wtClean);
+
+      const realGit = Bun.which("git") as string;
+      const marker = join(box.home, "oversized-fake-git");
+      const fakeBin = join(main, "bin");
+      mkdirSync(fakeBin, { recursive: true });
+      writeFileSync(
+        join(fakeBin, "git"),
+        `#!/bin/sh\necho ran >> '${marker}'\nexec '${realGit}' "$@"\n`,
+      );
+      chmodSync(join(fakeBin, "git"), 0o755);
+
+      const dotgitPath = join(wtDotgit, ".git");
+      writeFileSync(dotgitPath, `${readFileSync(dotgitPath, "utf8")}${"\n".repeat(70 * 1024)}`);
+      const commonPath = join(main, ".git", "worktrees", "wt-common", "commondir");
+      writeFileSync(commonPath, `${readFileSync(commonPath, "utf8")}${"\n".repeat(70 * 1024)}`);
+
+      const hostPath = `${fakeBin}:${dirname(realGit)}:/usr/bin:/bin`;
+      for (const cwd of [wtDotgit, wtCommon]) {
+        const result = run(box, ["check", "--json"], {
+          cwd,
+          env: { PATH: hostPath },
+          timeoutMs: 15_000,
+        });
+        expect({
+          status: result.status,
+          error: result.json?.ok === false && result.json.error,
+        }).toEqual({ status: 2, error: { code: "no-scope", rule: "git-failed" } });
+      }
+      expect(existsSync(marker)).toBe(false);
+
+      // Positive control: a clean linked worktree fences main's fake git and resolves scope;
+      // invoking the fake git directly writes the marker.
+      expect(ok(box, ["check"], { cwd: wtClean, env: { PATH: hostPath } }).scope).toBe(
+        scopeFor(main),
+      );
+      expect(existsSync(marker)).toBe(false);
+      spawnSync(join(fakeBin, "git"), ["--version"]);
+      expect(readFileSync(marker, "utf8")).toBe("ran\n");
+    },
+  );
 });

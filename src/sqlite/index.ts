@@ -784,7 +784,12 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
           await withBusyRetry(busyTimeoutMs, () => db.exec("BEGIN IMMEDIATE"));
           try {
             const after = selectScrub.get() as ScrubRow | undefined;
-            if (after === undefined || after.redacted !== before.redacted || pendingIn(after)) {
+            if (
+              before === undefined ||
+              after === undefined ||
+              after.redacted !== before.redacted ||
+              pendingIn(after)
+            ) {
               db.exec("ROLLBACK");
               throw new WalScrubError(options.path);
             }

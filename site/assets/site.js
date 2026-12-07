@@ -1117,9 +1117,19 @@
     return { ok: false, error: "unknown-tool" };
   }
 
+  function freezeDeep(value) {
+    if (value && typeof value === "object") {
+      Object.freeze(value);
+      for (const child of Array.isArray(value) ? value : Object.values(value)) {
+        freezeDeep(child);
+      }
+    }
+    return value;
+  }
+
   window.relembraAgent = Object.freeze({
     version: lib.RELEMBRA_VERSION,
-    tools: Object.freeze(agentTools),
+    tools: freezeDeep(agentTools),
     snapshot,
     act: actAgent,
   });
