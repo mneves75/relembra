@@ -18,6 +18,7 @@ bounds". It is not a proof for every size.
 | M8 Postgres migration | `schemaExists`, `schemaOwner`, `ver`, `advLock`, `staleCatalog`, `MigrationPhase` (`preflight`, `acquiring_lock`, `preparing_schema`, `applying`, `done`) | `preflightMigration`, `pg_advisory_xact_lock`, `LOCK TABLE pg_catalog.pg_namespace`, `CREATE SCHEMA IF NOT EXISTS`, `checkSchemaOwnership`, `schemaVersion`, `applyPendingMigrations` | `src/postgres/migrations.ts` `migrate`, `preflightMigration`, `applyPendingMigrations`, `checkSchemaOwnership`, `schemaVersion` | yes, `PostgresMigration.tla` | Pooled openers race schema creation, catalog invalidations, ownership checks, and version upgrades |
 | pi-durable takeover and crash | none of its own: the store's fence epoch per key, and op-id replay | advanceFence, enforceFence, integrationOpId | `src/relembra.ts:1107`, `:1113`; `src/pi-durable/index.ts:313` | no | A takeover is one monotone epoch, compared and raised inside the store transaction it guards. Each write is one transaction keyed by its op id. With no interleaving inside the library, a model would restate the code. `test/pi-durable-takeover.test.ts` and `test/pi-durable-crash.test.ts` cover it |
 | M9 MCP line splitter | `SplitterState` (accumulating, discarding), owned partial bytes | receive, producer buffer reuse, newline or EOF reset | `src/cli/mcp-lines.ts` `LineSplitter` | yes, `McpFraming.tla` | A producer may overwrite a read buffer after each push |
+| M10 Rendering budget | Full → optional wake index → validate only | Accept a whole row, try a shorter index, or stop emitting | `src/render.ts` `budgetedEntries` | yes, `RenderBudget.tla` | Tail corruption must still refuse the read |
 
 ## How to run
 
@@ -36,6 +37,8 @@ below are everystate's own counts, from that command with each config.
 
 | Config | Result | States generated / distinct | Depth |
 | --- | --- | --- | --- |
+| `RenderBudget.cfg` | pass | 6,186 / 690 | 6 |
+| `RenderBudget-skipped.cfg` | `ValidateAll` violated (control, exit 12) | 535 / 146 | 4 |
 | `McpFraming.cfg` | pass | 1,535 / 512 | 10 |
 | `McpFraming-aliased.cfg` | `Owned` violated (control, exit 12) | 7 / 6 | 3 |
 | `McpSession.cfg` | pass | 71,894 / 32,962 | 14 |
@@ -320,3 +323,17 @@ Invariants and properties:
 Bounds: `PostgresMigration.cfg` uses 2 openers with `Old = 1`, `Cur = 2`, `New = 3`.
 `PostgresMigration-unlocked.cfg` (`UseAdvisoryLock = FALSE`) fails `NeverTouchNewer` at depth 11
 (exit 12).
+
+## M10: Rendering budget
+
+`RenderBudget.tla` starts after the empty frame has been paid for. It explores five rows
+and six remaining byte units. Full entries cost one to four units, index entries one to
+three, including separators. Only a wake can switch to the index. Each row may have
+invalid metadata. The invariants check that emitted rows form a prefix, that their
+total cost plus the remaining space stays constant, and that invalid metadata refuses
+the result even after overflow. UTF-8 encoding, filtering and retrieval are outside the
+model. The seeded rendering tests compare actual UTF-8 boundaries to eager output.
+
+With tail validation removed, a three-unit row fits, a four-unit row overflows, and a
+third row carries invalid metadata. The unchecked reader accepts that input. The
+negative control detects the violation at depth four.
