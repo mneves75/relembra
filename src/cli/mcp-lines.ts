@@ -28,7 +28,7 @@ export type SplitterState = "accumulating" | "discarding";
 export class LineSplitter {
   readonly #maxBytes: number;
   readonly #decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-  #parts: Uint8Array[] = [];
+  #buffer: Uint8Array | undefined;
   #size = 0;
   /** Inside a normal line or discarding bytes up to the next newline once past the cap. */
   #state: SplitterState = "accumulating";
@@ -43,10 +43,25 @@ export class LineSplitter {
     let start = 0;
     while (start < chunk.length) {
       const end = chunk.indexOf(NEWLINE, start);
-      const piece = chunk.subarray(start, end < 0 ? chunk.length : end);
-      this.#appendPiece(piece);
+      const stop = end < 0 ? chunk.length : end;
+      if (this.#state === "accumulating") {
+        const size = this.#size + stop - start;
+        if (size > this.#maxBytes) {
+          this.#reset("discarding");
+        } else if (end >= 0 && this.#size === 0) {
+          // A complete line can be decoded before the caller reuses the input.
+          frames.push(this.#line(chunk.subarray(start, end)));
+          start = end + 1;
+          continue;
+        } else {
+          this.#append(chunk.subarray(start, stop), size);
+        }
+      }
       if (end < 0) break;
-      frames.push(this.#completeLine());
+      frames.push(
+        this.#buffer ? this.#line(this.#buffer.subarray(0, this.#size)) : { kind: "oversized" },
+      );
+      this.#reset("accumulating");
       start = end + 1;
     }
     return frames;
@@ -59,48 +74,29 @@ export class LineSplitter {
    */
   end(): { partialBytes: number } {
     const partialBytes = this.#state === "discarding" ? 0 : this.#size;
-    this.#reset();
+    this.#reset("accumulating");
     return { partialBytes };
   }
 
-  #appendPiece(piece: Uint8Array): void {
-    switch (this.#state) {
-      case "discarding":
-        return;
-      case "accumulating":
-        this.#size += piece.length;
-        if (this.#size > this.#maxBytes) {
-          this.#enterDiscarding();
-          return;
-        }
-        if (piece.length > 0) {
-          // Copied: the caller may reuse the chunk's buffer.
-          this.#parts.push(piece.slice());
-        }
-        return;
+  #append(piece: Uint8Array, size: number): void {
+    // Buffer.slice() aliases the input. Own partial lines and grow geometrically even on byte-sized reads.
+    if (!this.#buffer || this.#buffer.length < size) {
+      const capacity = Math.min(this.#maxBytes, Math.max(size, this.#size * 2, 256));
+      const next = new Uint8Array(capacity);
+      if (this.#buffer) next.set(this.#buffer);
+      this.#buffer = next;
     }
+    this.#buffer.set(piece, this.#size);
+    this.#size = size;
   }
 
-  #enterDiscarding(): void {
-    this.#state = "discarding";
-    this.#parts = [];
+  #reset(state: SplitterState): void {
+    this.#state = state;
+    this.#buffer = undefined;
     this.#size = 0;
   }
 
-  #reset(): void {
-    this.#state = "accumulating";
-    this.#parts = [];
-    this.#size = 0;
-  }
-
-  #completeLine(): Frame {
-    const frame: Frame = this.#state === "discarding" ? { kind: "oversized" } : this.#line();
-    this.#reset();
-    return frame;
-  }
-
-  #line(): Frame {
-    let bytes = this.#parts.length === 1 ? (this.#parts[0] as Uint8Array) : concat(this.#parts);
+  #line(bytes: Uint8Array): Frame {
     if (bytes.length > 0 && bytes[bytes.length - 1] === CR) bytes = bytes.subarray(0, -1);
     try {
       return { kind: "line", text: this.#decoder.decode(bytes) };
@@ -108,15 +104,4 @@ export class LineSplitter {
       return { kind: "ill-formed" };
     }
   }
-}
-
-function concat(parts: readonly Uint8Array[]): Uint8Array {
-  const total = parts.reduce((sum, part) => sum + part.length, 0);
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const part of parts) {
-    out.set(part, offset);
-    offset += part.length;
-  }
-  return out;
 }

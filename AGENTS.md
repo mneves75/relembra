@@ -18,7 +18,8 @@ TypeScript memory core for AI agents. Design: `docs/ARCHITECTURE.md`. Vocabulary
 - Test-first. Every negative result needs a positive control.
 - A fixed bug gets a seeded property in `test/properties/` when one can express the fix
   (`docs/specs/bug-properties.md`). A change to a modeled state machine (MCP session, memory
-  lifecycle, erasure, SQLite open) reruns its TLA+ model (`docs/specs/formal/README.md`).
+  framing, lifecycle, erasure, transfer, WAL or migrations) reruns its TLA+ model and
+  negative controls (`docs/specs/formal/README.md`).
 - Work on a branch, never commit to `main`; merging is the owner's.
 
 ## Checks
