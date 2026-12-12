@@ -13,31 +13,35 @@ Dark only, OKLCH, one accent. Tokens in `:root`:
 | `--ground` | `oklch(0.16 0.01 250)` | page ground (graphite) |
 | `--raised` | `oklch(0.21 0.012 250)` | code blocks, the rendered memory line, the session panel |
 | `--line` | `oklch(0.32 0.012 250)` | hairlines: section rules, row rules, panel borders |
-| `--tick` | `oklch(0.44 0.012 250)` | minor ticks, control borders (never behind text) |
+| `--tick` | `oklch(0.53 0.012 250)` | minor ticks, control borders (never behind text) |
 | `--ink` | `oklch(0.95 0.005 250)` | headings, primary text, pressed segment |
 | `--ink-2` | `oklch(0.76 0.01 250)` | secondary text, major ticks, hatches |
 | `--signal` | `oklch(0.74 0.17 55)` | the live measurement, focus rings, the primary action |
 | `--signal-hi` | `oklch(0.8 0.15 55)` | primary action hover |
 
-Measured contrast: `--ink-2` is 9.05:1 on `--ground` and 8.25:1 on `--raised`; `--signal` is
+Measured contrast for `--tick` on `--raised` is 3.34:1. `--ink-2` is 9.05:1 on `--ground`
+and 8.25:1 on `--raised`. `--signal` is
 8.0:1 on `--ground`, and `--ground` text on a `--signal` fill is 8.0:1. No green, no yellow, no
 gradient blends, no glass, no glow. Text selection, caret, scrollbar and focus ring come from the
 palette.
 
 ## Type
 
-Two SIL OFL 1.1 variable fonts, self-hosted as woff2 (latin and latin-ext) in
-`site/assets/fonts/` with their licence texts.
+The one preloaded face is **Instrument Sans** at weight 600, with its 75–100 width axis
+for the wordmark, headings and the live input. Headings use 85% width (h3 uses 90%).
+The face is optional so a late download cannot reflow the page. Body text uses the system
+sans at 1rem / 1.55, with a system monospace for code, ids and counts. Characters outside
+the display subset fall back to the system stack.
 
-- **Instrument Sans** (wght 400–700, wdth 75–100): all display and text. Headings use
-  `font-stretch: 85%` (h1 `clamp(2rem, 1.1rem + 3.3vw, 4rem)`, h2 `clamp(1.75rem, 1.2rem + 1.9vw,
-  2.75rem)`, h3 `1.375rem` at 90%). Body is 1rem / 1.55.
-- **Martian Mono** (wght 400–800, wdth 75–112.5): real data only (bytes, ids, code, table
-  numerals), set at `font-stretch: 87.5%`. Never for prose. The page sets no weight under 400, so
-  the files drop that part of the weight axis (a quarter of their bytes), which leaves the default
-  instance and every weight from 400 up as they were:
-  `fonttools varLib.instancer <google-fonts-subset>.woff2 wght=400:800 -o <file>.woff2` (fontTools
-  4.69.1). A lighter mono weight needs the full files back.
+Rebuild the self-hosted display subset in `site/assets/fonts/` with fontTools 4.69.1.
+Keep the SIL OFL 1.1 licence alongside the font.
+
+```sh
+fonttools varLib.instancer instrument-sans-latin.woff2 wght=600 -o display-source.woff2
+pyftsubset display-source.woff2 --flavor=woff2 --layout-features=kern --no-hinting \
+  --unicodes=U+0020-007E,U+00C0-00C3,U+00C7,U+00C9-00CA,U+00CD,U+00D3-00D5,U+00DA,U+00E0-00E3,U+00E7,U+00E9-00EA,U+00ED,U+00F3-00F5,U+00FA \
+  --output-file=instrument-display.woff2
+```
 
 The smallest text is 14 px (`max(0.875em, 0.875rem)` on code). Numerals are tabular everywhere.
 
@@ -89,6 +93,21 @@ row.
   each row becomes a two-line grid.
 - **Facts** (`.facts`): a definition list of term / detail rows on hairlines.
 - **FAQ** (`.qa`): native `<details>`, the marker a drawn plus/minus from two 1px lines.
+
+## Layout stability and transfer
+
+The preview reserves room for the complete id and timestamp. Live results and refusal messages
+have minimum heights, so they can still grow with longer content or larger type. Both translations
+size the top action buttons in one grid cell. Only the active label is visible and accessible.
+The video keeps its 1280 × 720 dimensions and lazy loading. Encode the preview from the verified
+`assets/video/poster.jpg` on `gh-pages` using `cwebp -q 75 -m 6 poster.jpg -o poster.webp`.
+
+`bun test test/site.test.ts` budgets 64,000 bytes for gzip text, the icon and the preloaded font,
+plus a separate 40,000-byte limit for the poster. Browser response sizes also include headers.
+Check both languages at 390 × 844 and 1440 × 900 on an uncached 500 kbps connection with 400 ms
+latency. Record layout shifts including those after input. Try every example, save, change drawers,
+search, move the sliders, retract, redact, notify, reset, page through slices, copy, toggle a FAQ
+and change language. Opening the native FAQ intentionally moves the following questions.
 
 ## Motion
 

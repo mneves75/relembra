@@ -871,9 +871,9 @@ describe("site: the page", () => {
 
 describe("site: first-load bytes", () => {
   // What a first visit fetches from site/ before any interaction: the page, its stylesheet, its
-  // scripts, the preloaded fonts and the icon (the video poster comes from gh-pages). GitHub Pages
-  // sends text gzipped and woff2 as it is. The budget allows ~5% headroom above the measured ~124.8 KB.
-  const BUDGET = 131_000;
+  // scripts, the preloaded font and the icon (the video poster loads on scroll). GitHub Pages
+  // sends text gzipped and woff2 as it is. Keep this below half of the original 129.8 KB.
+  const BUDGET = 64_000;
 
   async function firstLoad(read: (path: string) => Uint8Array<ArrayBuffer>) {
     const page = new TextDecoder().decode(read("index.html"));
@@ -896,19 +896,33 @@ describe("site: first-load bytes", () => {
   }
   const fromSite = (path: string) => new Uint8Array(readFileSync(join(site, path)));
 
-  test("the page, its stylesheet, scripts, preloaded fonts and icon stay within the budget", async () => {
+  test("the page, its stylesheet, scripts, preloaded font and icon stay within the budget", async () => {
     const { sizes, total } = await firstLoad(fromSite);
     // positive control: the scan finds every first-load asset, and no latin-ext face
     expect([...sizes.keys()].sort()).toEqual([
       "assets/favicon.svg",
-      "assets/fonts/instrument-sans-latin.woff2",
-      "assets/fonts/martian-mono-latin.woff2",
+      "assets/fonts/instrument-display.woff2",
       "assets/relembra.js",
       "assets/site.css",
       "assets/site.min.js",
       "index.html",
     ]);
     expect(total).toBeLessThanOrEqual(BUDGET);
+    const css = readFileSync(join(site, "assets", "site.css"), "utf8");
+    expect([...css.matchAll(/url\("fonts\/(.*?)"\)/g)].map((match) => match[1])).toEqual([
+      "instrument-display.woff2",
+    ]);
+    expect(css).toContain("font-display: optional");
+  });
+
+  test("the lazy film keeps its aspect ratio and a small poster", async () => {
+    const film = (await elements(html)).find((element) => element.tag === "video");
+    expect(film?.attrs.get("loading")).toBe("lazy");
+    expect(film?.attrs.get("preload")).toBe("none");
+    expect(film?.attrs.get("width")).toBe("1280");
+    expect(film?.attrs.get("height")).toBe("720");
+    expect(film?.attrs.get("poster")).toBe("assets/poster.webp");
+    expect(fromSite("assets/poster.webp").length).toBeLessThan(40_000);
   });
 
   test("positive control: 8 KB more of incompressible script breaks the budget", async () => {

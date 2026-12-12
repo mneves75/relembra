@@ -1,44 +1,11 @@
+@layer ui-sdk;
+
 @font-face {
   font-family: "Instrument Sans";
-  src: url("fonts/instrument-sans-latin.woff2") format("woff2");
-  font-weight: 400 700;
+  src: url("fonts/instrument-display.woff2") format("woff2");
+  font-weight: 600;
   font-stretch: 75% 100%;
-  font-display: swap;
-  unicode-range:
-    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
-    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: "Instrument Sans";
-  src: url("fonts/instrument-sans-latin-ext.woff2") format("woff2");
-  font-weight: 400 700;
-  font-stretch: 75% 100%;
-  font-display: swap;
-  unicode-range:
-    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
-    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F,
-    U+A720-A7FF;
-}
-@font-face {
-  font-family: "Martian Mono";
-  src: url("fonts/martian-mono-latin.woff2") format("woff2");
-  font-weight: 400 800;
-  font-stretch: 75% 112.5%;
-  font-display: swap;
-  unicode-range:
-    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
-    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: "Martian Mono";
-  src: url("fonts/martian-mono-latin-ext.woff2") format("woff2");
-  font-weight: 400 800;
-  font-stretch: 75% 112.5%;
-  font-display: swap;
-  unicode-range:
-    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
-    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F,
-    U+A720-A7FF;
+  font-display: optional;
 }
 
 :root {
@@ -46,14 +13,15 @@
   --ground: oklch(0.16 0.01 250);
   --raised: oklch(0.21 0.012 250);
   --line: oklch(0.32 0.012 250);
-  --tick: oklch(0.44 0.012 250);
+  --tick: oklch(0.53 0.012 250);
   --ink: oklch(0.95 0.005 250);
   --ink-2: oklch(0.76 0.01 250);
   --signal: oklch(0.74 0.17 55);
   --signal-hi: oklch(0.8 0.15 55);
 
-  --sans: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
-  --mono: "Martian Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --sans: system-ui, sans-serif;
+  --display: "Instrument Sans", var(--sans);
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
 
   --gutter: clamp(20px, 4vw, 48px);
   --sec-pad: clamp(48px, 5vw, 72px);
@@ -120,6 +88,7 @@ main:focus {
 h1,
 h2,
 h3 {
+  font-family: var(--display);
   margin: 0;
   font-weight: 600;
   text-wrap: balance;
@@ -315,6 +284,7 @@ select {
 }
 .bar__mark,
 .foot__mark {
+  font-family: var(--display);
   display: inline-flex;
   align-items: flex-end;
   gap: 10px;
@@ -383,7 +353,8 @@ select {
   background: transparent;
   color: var(--ink);
   font-size: clamp(1.375rem, 0.95rem + 1.7vw, 2.375rem);
-  font-weight: 500;
+  font-family: var(--display);
+  font-weight: 600;
   font-stretch: var(--wdth);
   line-height: 1.2;
   letter-spacing: -0.01em;
@@ -497,6 +468,9 @@ select {
   white-space: nowrap;
 }
 .inst__bytes [data-bytes] {
+  display: inline-block;
+  min-inline-size: 3ch;
+  text-align: end;
   color: var(--signal);
   font-weight: 600;
 }
@@ -526,6 +500,36 @@ select {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.inst__saved {
+  min-block-size: 1lh;
+  color: var(--ink-2);
+}
+/* The full id and timestamp replace the short placeholders once the demo starts. */
+[data-rendered] {
+  min-block-size: calc(2lh + 26px);
+}
+@media (max-width: 899px) {
+  [data-rendered] {
+    min-block-size: calc(3lh + 26px);
+  }
+}
+@media (max-width: 639px) {
+  .inst__read {
+    display: grid;
+  }
+  .inst__verdict,
+  [data-saved] {
+    min-block-size: 2lh;
+  }
+  [data-rendered] {
+    min-block-size: calc(5lh + 26px);
+  }
+}
+@media (max-width: 389px) {
+  [data-rendered] {
+    min-block-size: calc(6lh + 26px);
+  }
+}
 .tk-dim {
   color: var(--ink-2);
 }
@@ -544,9 +548,18 @@ select {
   flex-wrap: wrap;
   gap: 8px;
 }
-.inst__saved {
-  min-block-size: 1.55em;
-  color: var(--ink-2);
+/* Both labels size the same grid cell. Only the active language is visible and accessible. */
+:is(.bar, .inst__acts) .btn {
+  display: inline-grid;
+  place-items: center;
+}
+:is(.bar, .inst__acts) .btn > span[lang] {
+  display: block;
+  grid-area: 1 / 1;
+}
+html[lang="pt-BR"] :is(.bar, .inst__acts) .btn > [lang="en"],
+html[lang="en"] :is(.bar, .inst__acts) .btn > [lang="pt-BR"] {
+  visibility: hidden;
 }
 
 .sec {
@@ -641,6 +654,7 @@ select {
 
 .drawers {
   display: grid;
+  min-block-size: 14.25rem;
   gap: 8px;
   margin: 0;
   padding: 0;
@@ -648,6 +662,7 @@ select {
 }
 @container (min-width: 560px) {
   .drawers {
+    min-block-size: 9rem;
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
@@ -713,6 +728,8 @@ select {
   gap: 8px;
 }
 .budget__out {
+  min-inline-size: 10ch;
+  text-align: end;
   color: var(--signal);
   font-weight: 600;
 }
@@ -847,6 +864,24 @@ select {
 .er__text {
   font-size: 0.9375rem;
   overflow-wrap: anywhere;
+}
+@container (max-width: 559px) {
+  .er__state {
+    flex-basis: 100%;
+  }
+  .er__text {
+    min-block-size: 2lh;
+  }
+  [data-slice-text] {
+    min-block-size: calc(2lh + 26px);
+  }
+  [data-find-out] {
+    min-block-size: 3lh;
+  }
+  [data-erase-out],
+  [data-slice-out] {
+    min-block-size: 4lh;
+  }
 }
 .er.is-retracted .er__text {
   color: var(--ink-2);

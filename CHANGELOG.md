@@ -3,6 +3,17 @@
 All notable changes to relembra. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.0-beta.16] - 2026-12-11
+
+- Fixed partial MCP lines changing when a transport reuses its input buffer. Complete lines
+  decode in place and fragmented lines grow in bounded, owned storage. Added seeded framing
+  and negotiation properties and a bounded TLA+ model with a failing aliasing control.
+- Reduced first-load transfers and late layout changes on the bilingual site with a subset
+  display font, system body fonts, and a WebP video poster.
+- Run lint and type checking concurrently in CI. Reuse a pristine build for independent
+  build-cache fixtures. The optional pi-durable peer now requires exactly 1.10.0.
+  Updated the MCP test client to 2.5.0 and refreshed pinned development tools and overrides.
+
 ## [1.0.0-beta.15] - 2026-12-07
 
 ### Library & Store APIs
@@ -594,6 +605,7 @@ table of `docs/specs/IMPLEMENTATION-PLAN.md`. Known residuals are documented in 
 (import id existence) and `docs/CLI.md` (same-user trust model). Report vulnerabilities as
 [SECURITY.md](SECURITY.md) describes.
 
+[1.0.0-beta.16]: https://github.com/mneves75/relembra/compare/v1.0.0-beta.15...v1.0.0-beta.16
 [1.0.0-beta.15]: https://github.com/mneves75/relembra/releases/tag/v1.0.0-beta.15
 [1.0.0-beta.14]: https://github.com/mneves75/relembra/releases/tag/v1.0.0-beta.14
 [1.0.0-beta.13]: https://github.com/mneves75/relembra/releases/tag/v1.0.0-beta.13
