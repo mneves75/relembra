@@ -182,7 +182,7 @@ store adapters    memory (tests) · sqlite (node:sqlite, works in Node and Bun) 
 
 ## Integrations
 
-- **pi-durable (default, `relembra/pi-durable`, peer `1.5.2` exactly):** an extension with the
+- **pi-durable (default, `relembra/pi-durable`, peer `1.10.0` exactly):** an extension with the
   tools `memory_note`, `memory_find` and `memory_brief`, all `replay: "safe"`, and a
   `relembra_memory` system prompt section carrying `wake`. Every rendering (the wake, `memory_find`,
   `memory_brief`) is recorded for the carrier `<hostNamespace>/<conversationId>`, kind

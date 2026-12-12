@@ -177,6 +177,19 @@ describe("mcp-lines: LineSplitter chunk-partition invariance and end() reset", (
     });
   });
 
+  test("reusing a Node Buffer cannot overwrite an unterminated line", async () => {
+    await forAll("mcp-lines-buffer-ownership", 128, (rng) => {
+      const text = rng.word() + rng.pick(VALID_SNIPPETS);
+      const bytes = Buffer.from(`${text}\n`);
+      const cut = rng.between(1, bytes.length - 1);
+      const first = bytes.subarray(0, cut);
+      const splitter = new LineSplitter(bytes.length - 1);
+      expect(splitter.push(first)).toEqual([]);
+      first.fill(0);
+      expect(splitter.push(bytes.subarray(cut))).toEqual([{ kind: "line", text }]);
+    });
+  });
+
   test("end() returns partialBytes === 0 when discarding oversized lines, exact buffered size otherwise, and resets cleanly for reuse", async () => {
     await forAll("mcp-lines-end-and-reuse", 250, (rng) => {
       const maxBytes = rng.between(4, 32);

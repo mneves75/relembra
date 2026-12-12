@@ -25,7 +25,7 @@ and storage (an adapter). relembra enforces the rules:
 - **Measured.** An evaluation harness with leak, scope, retrieval and wake-coverage gates, plus
   controls that must fail. Results: [docs/eval/](docs/eval/).
 
-Version: 1.0.0-beta.15, a beta ([changelog](CHANGELOG.md),
+Version: 1.0.0-beta.16, a beta ([changelog](CHANGELOG.md),
 [releases](https://github.com/mneves75/relembra/releases)). Release procedure:
 [docs/RELEASE.md](docs/RELEASE.md).
 Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -159,7 +159,7 @@ A Postgres configuration for the CLI would be a change of its own.
 
 `relembra/pi-durable` gives a [pi-durable](https://github.com/earendil-works/pi) Harness the tools
 `memory_note`, `memory_find` and `memory_brief`, and a system prompt section carrying the wake,
-under the key `relembra_memory` (`MEMORY_SECTION_KEY`; section keys are shared by every extension). pi-durable is an optional peer dependency, pinned to exactly `1.5.2`, the version the tests
+under the key `relembra_memory` (`MEMORY_SECTION_KEY`; section keys are shared by every extension). pi-durable is an optional peer dependency, pinned to exactly `1.10.0`, the version the tests
 run against.
 
 ```ts
@@ -245,7 +245,7 @@ has a checksum and no attestation.
 
 Before replacing an installed executable, retain a backup and its hash. Verify installed bytes
 against the release checksum and export metadata from a disposable store
-(`relembra: "1.0.0-beta.15"`); `relembra --version` prints the version the binary was built as. The [release procedure](docs/RELEASE.md) covers isolated checks and
+(`relembra: "1.0.0-beta.16"`); `relembra --version` prints the version the binary was built as. The [release procedure](docs/RELEASE.md) covers isolated checks and
 rollback without opening a live memory store. After verification, `relembra init` prints the
 session hook and `relembra mcp-config` prints MCP client config JSON; `relembra doctor` inspects
 runtime, fenced git discovery, scope resolution, MCP defaults and read-only SQLite diagnostics.
@@ -278,8 +278,8 @@ The server holds at most 64 requests queued or running. One more gets the error 
 reserves `-32020` to `-32099` for its own, so `-31000` sits outside `-32768` to `-32000`, as its
 Error Codes section asks. A client that stops reading its responses stops being read.
 
-Qualified with the official MCP TypeScript SDK client, `@modelcontextprotocol/client` **2.4.0**
-(with `@modelcontextprotocol/core` 2.4.0), pinned to protocol revision 2026-07-28
+Qualified with the official MCP TypeScript SDK client, `@modelcontextprotocol/client` **2.5.0**
+(with `@modelcontextprotocol/core` 2.5.0), pinned to protocol revision 2026-07-28
 (`versionNegotiation: { mode: { pin: "2026-07-28" } }`): `test/cli/mcp-sdk.test.ts` runs a stdio
 round trip through it against the built binary. It is a development dependency only; the library
 and the binary have no runtime dependencies. The motivating initialize-based clients are codex
