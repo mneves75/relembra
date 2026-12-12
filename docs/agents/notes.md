@@ -5,6 +5,12 @@ Dated entries, newest first. Keep out secrets, local paths, private names and se
 the repository is public. Code and procedure live in their own files; this file holds only what
 those files cannot say: the mistake, the dead end, the thing that turned out to matter.
 
+## 2026-12-12: measuring budgeted rendering
+
+- Compare the complete output with an eager reference across UTF-8 boundaries. A small
+  byte budget still requires checking metadata after the last visible entry. Measure CPU
+  for this step separately from retrieval and egress.
+
 ## 2026-12-11: MCP framing
 
 - A Node Buffer is a Uint8Array whose `slice()` aliases the producer's memory. Test reusable

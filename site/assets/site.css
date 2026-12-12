@@ -39,6 +39,10 @@
   box-sizing: border-box;
 }
 
+.system-type {
+  --display: var(--sans);
+}
+
 html {
   background: var(--ground);
   color: var(--ink);

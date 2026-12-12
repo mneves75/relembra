@@ -7,6 +7,7 @@ import {
   type Principal,
   type Store,
 } from "relembra";
+import { briefEntries, escapeText, findEntries, frame, renderMemory } from "../../src/render.js";
 import { createMemoryStore } from "../../src/testing/memory-store.js";
 import { provenance, SCOPE } from "../support.js";
 import { forAll, type Gen } from "./support.js";
@@ -145,5 +146,59 @@ describe("a rendering's budget and exposure follow the filtered text (IMPLEMENTA
       if (empties || text.trim() === "") expect(memoryIds).toEqual([]);
       for (const id of memoryIds) expect(text).toContain(id);
     });
+  });
+});
+
+test("brief and find stop reading text at the first overflow but check all metadata", async () => {
+  await forAll("render-ranked-prefix", 64, async (rng) => {
+    const store = await seeded(rng, rng.between(4, 12));
+    const rows = await store.liveMemories({ scopes: [SCOPE] });
+    const split = rng.int(rows.length + 1);
+    const memories = rows.map((row) => ({
+      ...row,
+      revision: {
+        ...row.revision,
+        text: rng.pick(["🧪", "ação", '<a & "b">']).repeat(rng.between(1, 24)),
+      },
+    }));
+    const lines = memories.map(renderMemory);
+    for (const kind of ["brief", "find"] as const) {
+      const count = rng.between(1, rows.length - 2);
+      const delta = rng.pick([-1, 0, 1]);
+      const budget = Buffer.byteLength(frame(kind, lines.slice(0, count))) + delta;
+      const expected = memories.slice(0, delta < 0 ? count - 1 : count).map((row) => ({
+        line: renderMemory(row),
+        carries: row.id,
+      }));
+      let reads = 0;
+      const lazy = memories.map(({ revision, ...row }) => ({
+        ...row,
+        revision: {
+          ...revision,
+          get text() {
+            reads++;
+            return revision.text;
+          },
+        },
+      }));
+      const render = (items: Memory[]) =>
+        kind === "find"
+          ? findEntries(items, budget)
+          : briefEntries(items.slice(0, split), items.slice(split), budget);
+      expect(render(lazy)).toEqual(expected);
+      expect(reads).toBe(expected.length + 1);
+      lazy.pop();
+      expect(() => render([...lazy, corrupt(rng, rows.at(-1) as Memory)])).toThrow(TypeError);
+    }
+  });
+});
+
+test("escaping preserves visible Unicode and emoji but quotes isolated invisible characters", async () => {
+  await forAll("render-visible-unicode", 128, (rng) => {
+    const safe = rng.pick(["ação", "漢字", "👩🏽‍🔬", "1️⃣", "☀️"]);
+    const hidden = rng.pick(["\u200d", "\n", "\u202e", "\ufeff", "\u2028", "\ud800", "\ufe0f"]);
+    const input = `${safe}x${hidden}y${safe}`;
+    expect(escapeText(safe)).toBe(safe);
+    expect(escapeText(input)).toBe(`${safe}x&#${hidden.charCodeAt(0)};y${safe}`);
   });
 });

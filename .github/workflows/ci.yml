@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - run: bun run --parallel lint typecheck
 
@@ -175,7 +175,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -204,7 +204,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -249,38 +249,64 @@ jobs:
           RELEMBRA_SKIP_BUILD_TOOLCHAIN: "1"
 
   bun-windows:
-    name: bun (${{ matrix.os }})
+    name: bun (windows-latest)
     needs: cli-windows
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: windows-latest, platform: windows-x64 }
-          - { os: windows-11-arm, platform: windows-aarch64 }
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     timeout-minutes: 30
     defaults:
       run:
         shell: bash
     env:
       RELEMBRA_SKIP_POSTGRES: "1"
-    steps:
+      PLATFORM: windows-x64
+      SHARD: 1/1
+    steps: &windows-tests
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Pinned Bun
-        env:
-          PLATFORM: ${{ matrix.platform }}
         run: scripts/bun-toolchain.sh "$PLATFORM" "$RUNNER_TEMP/bun" >> "$GITHUB_PATH"
       - run: bun install --frozen-lockfile
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: relembra-cli-${{ matrix.platform }}
+          name: relembra-cli-${{ env.PLATFORM }}
           path: ${{ runner.temp }}/cli
-      - run: bun run test:all
+      - run: bun run test:all --shard="$SHARD"
         env:
           RELEMBRA_BINARY: ${{ runner.temp }}/cli/relembra.exe
           RELEMBRA_SKIP_BUILD_TOOLCHAIN: "1"
+
+  # On ARM test:all took 297 s against 214 s for the entire x64 job (run 48925248229).
+  # Bun partitions each lane by file. Both shards test the same downloaded executable.
+  bun-windows-arm:
+    name: Windows ARM tests (${{ matrix.shard }})
+    needs: cli-windows
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/2", "2/2"]
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      RELEMBRA_SKIP_POSTGRES: "1"
+      PLATFORM: windows-aarch64
+      SHARD: ${{ matrix.shard }}
+    steps: *windows-tests
+
+  # A skipped job can satisfy branch protection. Explicitly require all shards to pass.
+  bun-windows-arm-result:
+    name: bun (windows-11-arm)
+    needs: bun-windows-arm
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.bun-windows-arm.result }}
 
   eval:
     # The release gates on the synthetic set (eval/README.md, "Gate"): exit 0 only when relembra
@@ -296,7 +322,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - run: bun run eval --out "$RUNNER_TEMP/eval"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -322,7 +348,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
@@ -384,7 +410,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - name: Install the latest pi-durable in this checkout only
         run: >-
@@ -429,7 +455,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "26"

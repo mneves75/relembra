@@ -53,7 +53,8 @@ before any script starts.
 
 Local evidence covers only this machine's platform and the actual Bun/Node executables recorded.
 Hosted CI adds Linux x64/arm64, macOS arm64 and Windows x64/arm64 jobs, Node 24.16/26 jobs on Linux
-and Windows, and an informational pi-durable@latest probe; local runs do not attest those cells.
+and Windows, and an informational pi-durable@latest probe. Windows ARM splits both test lanes by file.
+Both shards must pass the required aggregate check. As before, local runs do not attest those cells.
 Keep the shared checks aligned; local release acceptance additionally requires candidate/artifact
 provenance and strict latency acceptance. The main steps, one by one:
 

@@ -110,6 +110,14 @@ describe("scope comes from the git project and the OS user, or RELEMBRA_SCOPE, n
     expect(ok(box, ["check"], { cwd: worktree }).scope).toBe(box.scope);
   });
 
+  cliTest("throwaway repositories do not inherit a filesystem monitor", () => {
+    const monitor = spawnSync("git", ["config", "--get", "core.fsmonitor"], {
+      cwd: box.repo,
+      encoding: "utf8",
+    });
+    expect(monitor.stdout.trim()).toBe("false");
+  });
+
   cliTest("positive control: another repository gets another scope", () => {
     const other = join(dirname(box.repo), "another-repo");
     gitInit(other);

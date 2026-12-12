@@ -44,6 +44,7 @@ const UNSEEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2028\u2029]
  * unchanged.
  */
 export function replaceUnseen(text: string, replace: (char: string) => string): string {
+  if (text.search(UNSEEN) === -1) return text;
   const allowed = new Set<number>();
   for (const pattern of ALLOWED_INVISIBLES) {
     for (const match of text.matchAll(pattern)) allowed.add(match.index);
