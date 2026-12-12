@@ -27,9 +27,11 @@ palette.
 
 ## Type
 
-The one preloaded face is **Instrument Sans** at weight 600, with its 75–100 width axis
+The optional display face is **Instrument Sans** at weight 600, with its 75–100 width axis
 for the wordmark, headings and the live input. Headings use 85% width (h3 uses 90%).
-The face is optional so a late download cannot reflow the page. Body text uses the system
+When the browser reports Data Saver or a connection of 3G or slower, the bootstrap selects
+system type before paint. Elsewhere the stylesheet requests the face with `font-display: optional`
+so a late download cannot reflow the page. Body text uses the system
 sans at 1rem / 1.55, with a system monospace for code, ids and counts. Characters outside
 the display subset fall back to the system stack.
 
@@ -99,11 +101,12 @@ row.
 The preview reserves room for the complete id and timestamp. Live results and refusal messages
 have minimum heights, so they can still grow with longer content or larger type. Both translations
 size the top action buttons in one grid cell. Only the active label is visible and accessible.
-The video keeps its 1280 × 720 dimensions and lazy loading. Encode the preview from the verified
-`assets/video/poster.jpg` on `gh-pages` using `cwebp -q 75 -m 6 poster.jpg -o poster.webp`.
+The video keeps its 1280 × 720 dimensions and lazy loading. Its standalone SVG preview draws
+four agent inputs converging on the same memory. English subtitles load on the first play.
 
-`bun test test/site.test.ts` budgets 64,000 bytes for gzip text, the icon and the preloaded font,
-plus a separate 40,000-byte limit for the poster. Browser response sizes also include headers.
+`bun test test/site.test.ts` budgets 64,000 bytes for gzip text, the icon and the optional font,
+46,000 without the font, plus a separate 2,000-byte limit for the SVG poster. Browser response
+sizes also include headers. See [site measurements](docs/site-performance.md).
 Check both languages at 390 × 844 and 1440 × 900 on an uncached 500 kbps connection with 400 ms
 latency. Record layout shifts including those after input. Try every example, save, change drawers,
 search, move the sliders, retract, redact, notify, reset, page through slices, copy, toggle a FAQ

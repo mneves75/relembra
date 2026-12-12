@@ -621,8 +621,27 @@ describe("site: the page", () => {
     return end < 0 ? "" : documentHtml.slice(bodyStart, end);
   }
 
-  // The page is dark only, with no theme or motion toggle, so the bootstrap sets the language and
-  // nothing else.
+  test("the first paint skips optional web fonts on constrained connections", () => {
+    const boot = inlineScript(html);
+    for (const [connection, skip] of [
+      [undefined, false],
+      [{ effectiveType: "4g" }, false],
+      [{ effectiveType: "4g", saveData: true }, true],
+      ...["slow-2g", "2g", "3g"].map((effectiveType) => [{ effectiveType }, true] as const),
+    ] as const) {
+      const classes = new Set<string>();
+      runInNewContext(boot, {
+        document: { documentElement: { classList: classes } },
+        navigator: { language: "en", connection },
+      });
+      expect(classes.has("system-type")).toBe(skip);
+    }
+    expect(html).not.toContain('as="font"');
+    expect(readFileSync(join(site, "assets", "site.css"), "utf8")).toMatch(
+      /\.system-type\s*\{[^}]*--display:\s*var\(--sans\)/,
+    );
+  });
+
   test("theme and motion: the bootstrap sets neither, and the page has no toggle for them", async () => {
     const boot = inlineScript(html);
     // positive control: the bootstrap exists and still sets the language
@@ -871,7 +890,7 @@ describe("site: the page", () => {
 
 describe("site: first-load bytes", () => {
   // What a first visit fetches from site/ before any interaction: the page, its stylesheet, its
-  // scripts, the preloaded font and the icon (the video poster loads on scroll). GitHub Pages
+  // scripts, the optional font and the icon (the video poster loads on scroll). GitHub Pages
   // sends text gzipped and woff2 as it is. Keep this below half of the original 129.8 KB.
   const BUDGET = 64_000;
 
@@ -885,7 +904,7 @@ describe("site: first-load bytes", () => {
       return [];
     });
     const sizes = new Map<string, number>();
-    for (const path of ["index.html", ...new Set(loads)]) {
+    for (const path of ["index.html", ...new Set(loads), "assets/fonts/instrument-display.woff2"]) {
       const bytes = read(path);
       sizes.set(
         path,
@@ -896,7 +915,7 @@ describe("site: first-load bytes", () => {
   }
   const fromSite = (path: string) => new Uint8Array(readFileSync(join(site, path)));
 
-  test("the page, its stylesheet, scripts, preloaded font and icon stay within the budget", async () => {
+  test("the page, its stylesheet, scripts, optional font and icon stay within the budget", async () => {
     const { sizes, total } = await firstLoad(fromSite);
     // positive control: the scan finds every first-load asset, and no latin-ext face
     expect([...sizes.keys()].sort()).toEqual([
@@ -908,6 +927,7 @@ describe("site: first-load bytes", () => {
       "index.html",
     ]);
     expect(total).toBeLessThanOrEqual(BUDGET);
+    expect(total - fromSite("assets/fonts/instrument-display.woff2").length).toBeLessThan(46_000);
     const css = readFileSync(join(site, "assets", "site.css"), "utf8");
     expect([...css.matchAll(/url\("fonts\/(.*?)"\)/g)].map((match) => match[1])).toEqual([
       "instrument-display.woff2",
@@ -921,8 +941,10 @@ describe("site: first-load bytes", () => {
     expect(film?.attrs.get("preload")).toBe("none");
     expect(film?.attrs.get("width")).toBe("1280");
     expect(film?.attrs.get("height")).toBe("720");
-    expect(film?.attrs.get("poster")).toBe("assets/poster.webp");
-    expect(fromSite("assets/poster.webp").length).toBeLessThan(40_000);
+    expect(film?.attrs.get("poster")).toBe("assets/poster.svg");
+    const poster = fromSite("assets/poster.svg");
+    expect(poster.length).toBeLessThan(2_000);
+    expect(new TextDecoder().decode(poster)).toContain('viewBox="0 0 1280 720"');
   });
 
   test("positive control: 8 KB more of incompressible script breaks the budget", async () => {

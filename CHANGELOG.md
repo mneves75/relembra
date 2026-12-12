@@ -3,6 +3,15 @@
 All notable changes to relembra. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.0.0-beta.17] - 2026-12-12
+
+- Stop constructing text once the rendering budget runs out. Continue checking metadata
+  on every omitted row and retain the wake index. Test byte boundaries against a seeded
+  reference implementation. Skip emoji scans for strings without invisible characters.
+- Reduce landing page transfers with a vector poster and on-demand captions.
+- Run Windows ARM tests in two independent shards. The original required status check
+  now requires both shards to pass. Use Bun 1.4.5 for stable CI jobs.
+
 ## [1.0.0-beta.16] - 2026-12-11
 
 - Fixed partial MCP lines changing when a transport reuses its input buffer. Complete lines

@@ -223,6 +223,21 @@
 
   /* ---------- Language ---------- */
 
+  // Setting a track to showing fetches its cues, even if the visitor never presses play.
+  const film = $(".film");
+  function applyCaptions() {
+    for (const track of film?.textTracks ?? []) {
+      track.mode = lang() === "en" && track.language === "en" ? "showing" : "disabled";
+    }
+  }
+  film?.addEventListener(
+    "play",
+    () => {
+      if (![...film.textTracks].some((track) => track.mode === "showing")) applyCaptions();
+    },
+    { once: true },
+  );
+
   function applyLabels() {
     const key = lang() === "en" ? "labelEn" : "labelPt";
     for (const node of $$("[data-label-pt]")) node.setAttribute("aria-label", node.dataset[key]);
@@ -231,10 +246,7 @@
     }
     doc.title = t().title;
     $('meta[name="description"]')?.setAttribute("content", t().description);
-    // The film is narrated in Portuguese: English readers get English captions on by default.
-    for (const track of $(".film")?.textTracks ?? []) {
-      track.mode = lang() === "en" && track.language === "en" ? "showing" : "disabled";
-    }
+    if (film?.played?.length) applyCaptions();
   }
 
   for (const button of $$("[data-set-lang]")) {
