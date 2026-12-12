@@ -1,5 +1,5 @@
 /**
- * The pi-durable integration: an extension that gives a pi-durable 1.5.2 Harness the tools
+ * The pi-durable integration: an extension that gives a pi-durable 1.10.0 Harness the tools
  * `memory_note`, `memory_find` and `memory_brief`, and a `relembra_memory` system prompt section
  * carrying the wake rendering.
  *

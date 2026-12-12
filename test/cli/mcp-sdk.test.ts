@@ -1,6 +1,6 @@
 /**
  * The stdio round trip through an independent conforming client: the official MCP TypeScript SDK
- * client, @modelcontextprotocol/client 2.4.0 (a devDependency, pinned exactly), pinned to protocol
+ * client, @modelcontextprotocol/client 2.5.0 (a devDependency, pinned exactly), pinned to protocol
  * revision 2026-07-28 so it neither falls back to the legacy initialize handshake nor accepts a
  * result without `resultType`. The README names this as the qualified client version.
  */
@@ -53,7 +53,7 @@ describe("relembra mcp ends with its client", () => {
   );
 });
 
-describe("a legacy stdio round trip through the official MCP client 2.4.0", () => {
+describe("a legacy stdio round trip through the official MCP client 2.5.0", () => {
   cliTest(
     "negotiates 2025-11-25 with initialize and lists all five tools",
     async () => {

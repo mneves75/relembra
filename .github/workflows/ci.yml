@@ -28,8 +28,7 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
-      - run: bun run lint
-      - run: bun run typecheck
+      - run: bun run --parallel lint typecheck
 
   cli-unix:
     # The CLI is a Bun AOT binary (`--aot --trim`). No stable Bun has those flags yet, and --aot
@@ -369,7 +368,7 @@ jobs:
         run: npm run test:node
 
   pi-durable-latest:
-    # Informational: the peer dependency claims exactly @earendil-works/pi-durable 1.5.2. This
+    # Informational: the peer dependency claims exactly @earendil-works/pi-durable 1.10.0. This
     # probe runs the integration tests against `latest` so a breaking release shows up early; it
     # changes neither package.json nor the claim, and its failure does not fail the workflow.
     # Never run on `push` so unpinned third-party code never shares a workflow run or main-branch
