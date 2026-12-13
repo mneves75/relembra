@@ -153,7 +153,6 @@ function runHandoff(workspace: Workspace, request: Request) {
   const file = fileFor(workspace);
   const { key, tree } = location(workspace);
   if (action !== "save" && !existsSync(file)) throw missing();
-  const current = action === "done" ? null : snapshotOf(tree);
   const db = open(file, action === "resume");
   try {
     if (action === "done") {
@@ -164,8 +163,10 @@ function runHandoff(workspace: Workspace, request: Request) {
       if (!result.changes) throw conflict();
       return { state: "done" };
     }
+    let current: ReturnType<typeof snapshotOf>;
     let next: Checkpoint;
     if (action === "save") {
+      current = snapshotOf(tree);
       next = {
         revision: randomUUID(),
         agent,
@@ -177,6 +178,8 @@ function runHandoff(workspace: Workspace, request: Request) {
     } else {
       const old = readCheckpoint(db, key);
       if (action === "take" && old.revision !== revision) throw conflict();
+      // Most automatic lookups miss. Only inspect dirty files for an existing checkpoint.
+      current = snapshotOf(tree);
       next = action === "take" ? { ...old, revision: randomUUID(), agent, state: "claimed" } : old;
     }
     if (action !== "resume") {
