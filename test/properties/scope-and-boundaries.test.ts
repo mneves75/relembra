@@ -2,8 +2,6 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CliError } from "../../src/cli/errors.js";
-import { resolveScope, resolveScopes, storePath } from "../../src/cli/scope.js";
 import { IdentifierError, IllFormedStringError } from "../../src/index.js";
 import { openPostgresStore, type SqlClient } from "../../src/postgres/index.js";
 import { checkCarrier, checkFence } from "../../src/relembra.js";
@@ -14,6 +12,8 @@ import {
   trustedAccounts,
 } from "../../src/sqlite/windows-acl.js";
 import { storeLockName } from "../../src/sqlite/windows-security.js";
+import { CliError } from "../../src/workspace/errors.js";
+import { resolveScope, resolveScopes, storePath } from "../../src/workspace/scope.js";
 import { DIGITS, forAll, type Gen, LOWER, UPPER } from "./support.js";
 
 // Bug class: scope/remote normalization, authority fence & carrier bounds, Windows SDDL ACL

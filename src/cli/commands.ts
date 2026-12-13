@@ -55,6 +55,17 @@ export const COMMANDS: readonly CommandSpec[] = [
     usage: "relembra init",
   },
   {
+    name: "handoff",
+    summary: "Save, inspect, take or finish pending work in this Git checkout",
+    positionals: "id-text",
+    flags: [
+      { name: "--agent", value: true },
+      { name: "--rev", value: true },
+    ],
+    usage:
+      "relembra handoff save [text] [--rev id] [--agent name] | resume | take --rev id [--agent name] | done --rev id",
+  },
+  {
     name: "note",
     summary: "Save one fact, a single line of at most 280 bytes",
     positionals: "text",

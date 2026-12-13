@@ -7,9 +7,9 @@ import {
   type Store,
   SummarySupersedeError,
 } from "relembra";
-import { toCliError } from "../../src/cli/errors.js";
 import { MAX_EPOCH_MS } from "../../src/relembra.js";
 import { createMemoryStore } from "../../src/testing/memory-store.js";
+import { toCliError } from "../../src/workspace/errors.js";
 import { OTHER_SCOPE, provenance, SCOPE } from "../support.js";
 import { forAll, type Gen } from "./support.js";
 

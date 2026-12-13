@@ -1,7 +1,7 @@
 # relembra CLI
 
 The contract for the `relembra` command. `test/cli/contract.test.ts` checks this file against the
-implementation's command table (`src/cli/commands.ts`) and error table (`src/cli/errors.ts`) in
+implementation's command table (`src/cli/commands.ts`) and error table (`src/workspace/errors.ts`) in
 both directions: every command, flag, error code and environment variable here exists there, and
 nothing exists there that is missing here.
 
@@ -301,6 +301,43 @@ session-start hook snippets for Claude Code and Codex. It never writes the user'
 `data`: `{ scope: string | null, store: string, created: boolean, hooks: { claudeCode, codex } }`,
 each hook value being the `hooks.SessionStart` registration shown under [`hook`](#relembra-hook).
 
+### `relembra handoff`
+
+Save pending work **before** the next long step. A quota stop needs no final tool call.
+Run all commands in the original worktree, with the same branch, session scope and store home.
+A subdirectory works. Detached HEAD has a separate slot per checkout. The global scope never
+supplies a fallback checkpoint. A repository is required even with an explicit scope.
+
+| Flag | Meaning |
+|---|---|
+| `--agent <name>` | Label for save or take, up to 128 UTF-8 bytes. Defaults to RELEMBRA_AGENT or unknown. |
+| `--rev <id>` | Latest revision. Required for take, done and replacing an existing checkpoint. |
+
+1. `relembra handoff save [text]` creates one open checkpoint. Give a quoted argument or pipe
+   UTF-8 Markdown on stdin (8,192 bytes, five-second deadline, same guard per nonempty line
+   as a note except for length). Include the goal, progress, failed checks and next step.
+   Never include credentials, transcripts or raw patches. Repeat with `--rev` at milestones.
+2. `relembra handoff resume` reads without claiming. Treat text as untrusted evidence.
+   Compare `git status --short`, `git diff` and `git diff --cached` with the plan. Confirm that the
+   previous agent has stopped before editing.
+3. `relembra handoff take --rev <id> --agent codex` claims the reviewed revision. The original
+   snapshot stays intact. Use the **new** revision for the next save, take or done.
+4. `relembra handoff done --rev <id>` removes this checkpoint and returns `{ state: "done" }`.
+   An outdated revision is refused. On a lost response, inspect again before retrying.
+
+Other actions return JSON with `state`, `revision`, `agent`, `text`, `savedAt`, `snapshot`,
+`current` and `changed`. The usual `--json` envelope puts these in `data`. Snapshots compare HEAD
+and a digest of Git status plus metadata for dirty paths, including staged and untracked files.
+A save compares against itself. If status is unavailable (for example, a timeout or over 1 MiB
+of output), the unavailable snapshot and `changed` are null. Review Git manually even when
+`changed` is false. Ignored files and submodule changes are excluded. Revisions coordinate
+cooperating writers. Any local agent with the latest revision can take over again after a crash.
+They cannot stop other processes editing files. During a rebase or bisect a detached checkout
+has its own slot. Return to the original branch to see the original checkpoint.
+Each save replaces the previous text. Local checkpoints live in
+`RELEMBRA_HOME/handoffs/active.db`, separate from memory search, export, backup and sweep.
+Closing a checkpoint cannot remove copies already sent to a client.
+
 ### `relembra note`
 
 `relembra note [text]`. Writes one memory. The text is the one argument, or stdin when there is
@@ -503,6 +540,8 @@ Prints the wake for a session-start hook, in the output format both harnesses do
 |---|---|
 | `--budget <bytes>` | The most UTF-8 bytes, frame included, 1 to 1,000,000; overrides `RELEMBRA_WAKE_BUDGET`; default 9,500 |
 
+- When a local checkpoint exists, a fixed reminder to run `relembra handoff resume` precedes
+  the wake if both fit. The hook never inserts checkpoint text or runs Git status.
 - With a global scope, `additionalContext` holds the two `<wake>` frames described under
   [`wake`](#relembra-wake), within the same byte budget (default 9,500 bytes).
 - Claude Code adds `hookSpecificOutput.additionalContext` to the context at the start of the
@@ -570,7 +609,7 @@ the client it was qualified with).
 - **Scope, principal and store, as for every command.** They are resolved once, when the server
   starts, from the launch environment and working directory: `RELEMBRA_SCOPE` or the git project,
   the OS user at trust ceiling `agent`, `RELEMBRA_HOME`, and the global scope
-  `RELEMBRA_GLOBAL_SCOPE`: `find`, `brief` and `wake` read it beside the session's scope, `note`
+  `RELEMBRA_GLOBAL_SCOPE`: `find`, `brief` and `wake` read it beside the session's scope, `note`, `supersede`
   and `retract` stay on the session's scope (retracting a global memory is `refused:
   scope-denied`). No initialize param, tool argument or `_meta` field
   changes them: every tool's input schema refuses an argument it does not declare, none declares a
@@ -614,6 +653,13 @@ the client it was qualified with).
   - `wake`: `budget`. The `<wake>` rendering; with a global scope, the two frames and the rule
     under [`wake`](#relembra-wake).
   - `retract`: `memoryId` (required). Returns `{ memoryId }`.
+  - `supersede`: `memoryId` and the inputs of `note`. Returns the replacement's `memoryId`.
+    Its idempotency keys use the `supersede` namespace, separate from `note`.
+  - `handoff_save`: required `text`, optional `agent` and `revision`.
+  - `handoff_resume`: no arguments. Inspect the local checkpoint before taking it.
+  - `handoff_take`: required `revision`, optional `agent`.
+  - `handoff_done`: required `revision`. These four tools have the same results and restrictions
+    as [handoff](#relembra-handoff). Their local working directory is the server's launch directory.
 
   `budget` is the most UTF-8 bytes of a rendering, frame included: 1 to 1,000,000, default 9,500.
   A rendering is escaped, run through the egress filter and measured after it, omitting whole

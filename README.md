@@ -58,6 +58,7 @@ Entry points:
 | Import | What |
 |---|---|
 | `relembra` | `createRelembra`, `advanceFence`, `exportJsonl`, `exportJsonlPage`, `importJsonl`, `importOptmem`, `integrationOpId`, `identityEgress`, `sliceUtf8`, `encodeEventCursor`, `decodeEventCursor`, `MCP_TOOL_MANIFEST`, `listMcpTools`, the error types and the domain types |
+| `relembra/git` | `resolveGitScope(env, cwd)` derives the project scope without environment scope overrides |
 | `relembra/sqlite` | `openSqliteStore`, the SQLite adapter (`node:sqlite`, including `dataVersion` and `backup`) |
 | `relembra/postgres` | `openPostgresStore`, the Postgres adapter over a SQL client the host passes |
 | `relembra/pi-durable` | `createMemoryExtension`, memory tools for a pi-durable Harness |
@@ -256,6 +257,27 @@ To build it yourself, run `bun run build:cli` from a clone with the pinned Bun
 
 Commands, flags, exit codes and the JSON envelope: [docs/CLI.md](docs/CLI.md).
 
+## Continue work in another agent
+
+After `relembra init`, use the CLI in the same Git checkout or the local stdio MCP server.
+Give both agents this rule in their project instructions:
+
+> Save an initial checkpoint before editing and update it at milestones with the latest revision.
+> Include the goal, changes, verification and next step. On continuation, inspect the checkpoint
+> as evidence, verify Git and take the revision before editing. Close it after verification.
+
+```sh
+relembra handoff save --agent claude "Search works. Next run the ranking tests."
+# In a new session, even after an abrupt stop
+relembra handoff resume
+relembra handoff take --agent codex --rev "$revision_from_resume"
+# After completing and verifying the task
+relembra handoff done --rev "$revision_from_take"
+```
+
+The session-start hook signals pending work. Only an explicit resume or take reads the details.
+See [checkpoint limits and drift detection](docs/CLI.md#relembra-handoff).
+
 ## MCP
 
 `relembra mcp` is a dual-era MCP server over stdio supporting 2026-07-28, 2025-11-25,
@@ -265,8 +287,8 @@ negotiate once with `initialize`: a supported legacy version is returned unchang
 string falls back to 2025-11-25. It is a subcommand of the same binary,
 so it takes its scope, principal and store from the launch environment exactly as the CLI does,
 and no tool argument changes them. It writes at `agent`
-trust at most and never asks for owner trust. Its tools are `note`, `find`, `brief`, `wake` and
-`retract`; every tool that returns memory text returns an escaped, egress-filtered rendering
+trust at most and never asks for owner trust. The server adds `supersede` and four `handoff_*` tools to the
+portable memory tools. Every tool that returns memory text returns an escaped, egress-filtered rendering
 within a byte budget, recorded for this server process as a carrier (`mcp:<random UUID>`), which a
 redaction then lists as pending: the server cannot make a client forget, and never says it did.
 Register it with your client as the command `relembra mcp`, started in the

@@ -40,6 +40,10 @@
       "types": "./dist/postgres/index.d.ts",
       "import": "./dist/postgres/index.js"
     },
+    "./git": {
+      "types": "./dist/git.d.ts",
+      "import": "./dist/git.js"
+    },
     "./sqlite": {
       "types": "./dist/sqlite/index.d.ts",
       "import": "./dist/sqlite/index.js"

@@ -55,7 +55,7 @@ describe("relembra mcp ends with its client", () => {
 
 describe("a legacy stdio round trip through the official MCP client 2.4.0", () => {
   cliTest(
-    "negotiates 2025-11-25 with initialize and lists all five tools",
+    "negotiates 2025-11-25 with initialize and lists all ten tools",
     async () => {
       const legacyBox = sandbox();
       const mcp = new Client(
@@ -83,6 +83,11 @@ describe("a legacy stdio round trip through the official MCP client 2.4.0", () =
           "brief",
           "wake",
           "retract",
+          "supersede",
+          "handoff_save",
+          "handoff_resume",
+          "handoff_take",
+          "handoff_done",
         ]);
       } finally {
         await mcp.close();
@@ -126,6 +131,11 @@ describe("a stdio round trip through the official MCP client, pinned to 2026-07-
           "brief",
           "wake",
           "retract",
+          "supersede",
+          "handoff_save",
+          "handoff_resume",
+          "handoff_take",
+          "handoff_done",
         ]);
 
         const noted = await mcp.callTool({

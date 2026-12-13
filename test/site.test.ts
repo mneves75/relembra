@@ -114,6 +114,8 @@ describe("site: the browser bundle", () => {
 
   test("is a classic script with no module syntax and no Node module", async () => {
     const bundle = await buildSiteBundle();
+    expect(bundle.includes("handoff_save")).toBe(false);
+    expect(bundle.includes("Note a memory")).toBe(true);
     expect(bundle).not.toMatch(/\bnode:[a-z]/);
     expect(bundle).not.toMatch(/^\s*(import|export)\b/m);
     expect(bundle).not.toMatch(/\brequire\(/);

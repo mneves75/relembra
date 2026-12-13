@@ -372,7 +372,7 @@ describe("every command, end to end against the compiled binary", () => {
         server: "relembra",
         command: expect.any(String),
         args: ["mcp"],
-        tools: 5,
+        tools: 10,
         protocol: "2026-07-28",
       });
       expect(typeof healthy.runtime).toBe("string");
@@ -466,6 +466,11 @@ describe("every command, end to end against the compiled binary", () => {
       }
     },
   );
+
+  cliTest("a local checkpoint can be closed without changing the memory store", () => {
+    const { revision } = ok(box, ["handoff", "save", "verify"]);
+    expect(ok(box, ["handoff", "done", "--rev", revision])).toEqual({ state: "done" });
+  });
 
   cliTest("every command in the table ran with --json and exit 0", () => {
     // `mcp` prints no JSON document: its stdout carries MCP messages only, --json or not. Its

@@ -1,5 +1,5 @@
+import { usage } from "../workspace/errors.js";
 import { COMMANDS, type CommandSpec } from "./commands.js";
-import { usage } from "./errors.js";
 
 export interface Parsed {
   readonly command: CommandSpec;

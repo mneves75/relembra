@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { MAX_PENDING_REQUESTS, type McpHost, OVERLOADED, serveMcp } from "../src/cli/mcp.js";
+import { CLI_TOOL_MANIFEST } from "../src/cli/mcp-tools.js";
 import {
   listMcpTools,
   MCP_DEFAULT_BUDGET_BYTES,
@@ -385,7 +386,7 @@ describe("the request queue is bounded", () => {
       target,
     );
     const later = parseResponses(stdout).find((r) => r.id === "later");
-    expect(later?.result.tools).toHaveLength(5);
+    expect(later?.result.tools).toHaveLength(10);
   });
 
   test("a client that stops reading its responses stops being read: unflushed responses stay at the cap", async () => {
@@ -733,7 +734,7 @@ describe("MCP_TOOL_MANIFEST is zero-driver and drives every protocol revision", 
         version === "2026-07-28" ? {} : { legacyIds: ["init", "list"] },
       );
       const listed = responses.find((r) => r.id === "list")?.result as { tools?: unknown };
-      expect(listed?.tools).toEqual(listMcpTools(version));
+      expect(listed?.tools).toEqual(listMcpTools(version, CLI_TOOL_MANIFEST));
     }
   });
 

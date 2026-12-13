@@ -1,23 +1,17 @@
 import { isatty } from "node:tty";
 import { GuardError } from "../errors.js";
 import { MAX_MEMORY_BYTES } from "../guard.js";
-import { CliError, usage } from "./errors.js";
-
-/**
- * The most bytes read from stdin: a memory's 280 (MAX_MEMORY_BYTES) and a trailing `\r\n`. One
- * byte more is refused as too long at once, without waiting for the rest or for the end.
- */
-const MAX_STDIN_BYTES = MAX_MEMORY_BYTES + 2;
+import { CliError, usage } from "../workspace/errors.js";
 
 /** How long stdin may take to end. A writer that never closes it is refused, not waited on. */
 const STDIN_DEADLINE_MS = 5_000;
 
 /**
- * A memory's text from stdin: UTF-8, at most MAX_STDIN_BYTES, with one trailing line break
+ * Bounded UTF-8 input with two extra bytes for CRLF, with one trailing line break
  * removed (what `echo` adds). A byte-order mark is kept, so the guard refuses it as it refuses
  * one in an argument. A terminal on stdin is a usage error, never a wait.
  */
-export function readStdinText(): Promise<string> {
+export function readStdinText(maxBytes = MAX_MEMORY_BYTES): Promise<string> {
   if (isatty(0)) throw usage("missing-argument", "give the text as an argument or on stdin");
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -33,7 +27,7 @@ export function readStdinText(): Promise<string> {
     };
     const onData = (chunk: Buffer) => {
       length += chunk.length;
-      if (length > MAX_STDIN_BYTES) finish(() => reject(new GuardError("too-long")));
+      if (length > maxBytes + 2) finish(() => reject(new GuardError("too-long")));
       else chunks.push(chunk);
     };
     const onEnd = () =>

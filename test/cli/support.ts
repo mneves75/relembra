@@ -91,7 +91,7 @@ export function ptyCliTest(name: string, fn: () => void | Promise<void>, timeout
 }
 
 /**
- * The OS user part of a scope: the uid (see src/cli/scope.ts on why not the name), and on Windows,
+ * The OS user part of a scope: the uid (see src/workspace/scope.ts on why not the name), and on Windows,
  * which has none, the logon account's SID.
  */
 export const USER =

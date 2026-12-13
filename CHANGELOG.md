@@ -3,6 +3,12 @@
 All notable changes to relembra. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+- Continue pending work across agents with worktree-local checkpoints in the CLI and
+  stdio MCP server. Session start signals pending work without injecting its contents.
+- Add atomic `supersede` to the local MCP server and expose `resolveGitScope` from `relembra/git`.
+
 ## [1.0.0-beta.15] - 2026-12-07
 
 ### Library & Store APIs
