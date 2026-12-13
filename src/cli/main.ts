@@ -10,6 +10,7 @@
  * open the store directly: the CLI gives scoped organization, not isolation (IMPLEMENTATION-PLAN
  * §3, invariant 2; §4.1; docs/CLI.md, Trust).
  */
+
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -27,7 +28,7 @@ import { dirname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { ImportError, MemoryNotFoundError, PlanChangedError, StoreBusyError } from "../errors.js";
 import { guardText } from "../guard.js";
-import { MCP_PROTOCOL_VERSION, MCP_TOOL_MANIFEST } from "../mcp-manifest.js";
+import { MCP_PROTOCOL_VERSION } from "../mcp-manifest.js";
 import {
   LATEST_EVENT_FORMAT,
   type Memory,
@@ -43,7 +44,13 @@ import {
   MAX_SUMMARY_SOURCES,
   type NoteProvenance,
 } from "../relembra.js";
-import { escapeText, identityEgress, renderMemory } from "../render.js";
+import {
+  DEFAULT_BUDGET_BYTES,
+  escapeText,
+  frameBytes,
+  identityEgress,
+  renderMemory,
+} from "../render.js";
 import { inspectReadOnlyDatabase, OWNER_MODES } from "../sqlite/database.js";
 import { openSqliteStore, type SqliteStore } from "../sqlite/index.js";
 import { MIGRATIONS, SchemaTooNewError, schemaVersion } from "../sqlite/migrations.js";
@@ -55,6 +62,16 @@ import {
   MAX_IMPORT_BYTES,
 } from "../transfer.js";
 import { RELEMBRA_VERSION } from "../version.js";
+import { CliError, toCliError, usage } from "../workspace/errors.js";
+import {
+  type CliEnv,
+  osUser,
+  probeGit,
+  resolveScope,
+  resolveScopes,
+  type SessionScopes,
+  storePath,
+} from "../workspace/scope.js";
 import {
   flagValue,
   hasFlag,
@@ -66,11 +83,11 @@ import {
 } from "./args.js";
 import { ENV_VARS, usageText } from "./commands.js";
 import { confirmOwner } from "./confirm.js";
-import { CliError, toCliError, usage } from "./errors.js";
+import { handoffCommand, handoffHint } from "./handoff.js";
 import { serveMcp } from "./mcp.js";
-import { type CliEnv, osUser, probeGit, resolveScope, resolveScopes, storePath } from "./scope.js";
+import { CLI_TOOL_MANIFEST } from "./mcp-tools.js";
 import { readStdinText } from "./stdin.js";
-import { composeWake, type SessionScopes } from "./wake.js";
+import { composeWake } from "./wake.js";
 
 interface Output {
   readonly data: unknown;
@@ -307,7 +324,12 @@ function hookCommand(): string {
  * at the agent ceiling for the whole process; provenance comes from the environment, as for note,
  * with harness `mcp` by default. Log lines go to stderr; stdout carries protocol messages only.
  */
-async function serveStdio(env: CliEnv, scopes: SessionScopes, store: SqliteStore): Promise<void> {
+async function serveStdio(
+  cwd: string,
+  env: CliEnv,
+  scopes: SessionScopes,
+  store: SqliteStore,
+): Promise<void> {
   const principal = principalFor(env, scopes, "agent");
   const relembra = createRelembra<null>({ store, policy: () => principal, egress: identityEgress });
   // A write to a closed pipe is reported through the write callback; without listeners on both
@@ -325,6 +347,7 @@ async function serveStdio(env: CliEnv, scopes: SessionScopes, store: SqliteStore
     },
     {
       relembra,
+      workspace: { env, cwd, scope: scopes.session },
       scope: scopes.session,
       ...(scopes.global === undefined ? {} : { globalScope: scopes.global }),
       // One carrier per server process, for both protocol eras: a fresh id per process names it
@@ -433,6 +456,7 @@ async function runStoreCommand(
   };
 
   const handlers: Record<string, () => Promise<Output>> = {
+    handoff: () => handoffCommand({ env: context.env, cwd: context.cwd, scope }, parsed),
     note: () =>
       writeFact("note", (text, provenance) =>
         relembra.note(null, {
@@ -572,12 +596,17 @@ async function runStoreCommand(
       // The harness puts the wake in a session the CLI cannot name, so every session start shares
       // one carrier: a redaction names it pending, and once every memory a wake carries has been
       // recorded, a session start writes nothing (docs/CLI.md, relembra hook).
+      const budget = wakeBudget(context) ?? DEFAULT_BUDGET_BYTES;
+      const hint = handoffHint({ env: context.env, cwd: context.cwd, scope });
+      const minimum = scopes.global === undefined ? frameBytes("wake") : 2 * frameBytes("wake") + 1;
+      const prefix = hint && Buffer.byteLength(hint) + 1 + minimum <= budget ? `${hint}\n` : "";
       const rendering = await composeWake(relembra, scopes, {
         carrier: HOOK_CARRIER,
-        ...opt("budgetBytes", wakeBudget(context)),
+        budgetBytes: budget - Buffer.byteLength(prefix),
       });
+      const additionalContext = prefix + rendering.text;
       const output: HookOutput = {
-        hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: rendering.text },
+        hookSpecificOutput: { hookEventName: "SessionStart", additionalContext },
       };
       return { data: output, text: JSON.stringify(output) };
     },
@@ -896,7 +925,7 @@ function doctor(env: CliEnv, cwd: string): Output {
     server: "relembra",
     command: process.execPath,
     args: ["mcp"],
-    tools: MCP_TOOL_MANIFEST.length,
+    tools: CLI_TOOL_MANIFEST.length,
     protocol: MCP_PROTOCOL_VERSION,
   };
   const storePresent = lstatSync(path, { throwIfNoEntry: false }) !== undefined;
@@ -1118,7 +1147,7 @@ export async function main(
     checkStoreHome(path);
     store = openSqliteStore({ path });
     if (server) {
-      await serveStdio(env, scopes, store);
+      await serveStdio(cwd, env, scopes, store);
       const closing = store;
       store = undefined;
       try {

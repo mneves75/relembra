@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { parseArgs } from "../../src/cli/args.js";
 import { COMMANDS, type CommandSpec } from "../../src/cli/commands.js";
-import { CliError } from "../../src/cli/errors.js";
+import { CliError } from "../../src/workspace/errors.js";
 import { forAll, type Gen } from "./support.js";
 
 // Bug class: CLI argv parsing lets `--json` or `--` fill a flag's value slot (e0b50a3).

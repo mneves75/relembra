@@ -15,13 +15,7 @@ import {
   utf8Bytes,
 } from "../render.js";
 
-/** The scopes a session reads: its own, and the global scope when that is another one. */
-export interface SessionScopes {
-  /** Where every write, pin and maintenance command goes; the principal owns it. */
-  readonly session: string;
-  /** Read beside the session's scope; never the session's scope itself. */
-  readonly global?: string;
-}
+import type { SessionScopes } from "../workspace/scope.js";
 
 export interface WakeOptions {
   readonly budgetBytes?: number;

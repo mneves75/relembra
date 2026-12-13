@@ -130,6 +130,11 @@ describe("initialize-based MCP sessions over the compiled binary", () => {
           "brief",
           "wake",
           "retract",
+          "supersede",
+          "handoff_save",
+          "handoff_resume",
+          "handoff_take",
+          "handoff_done",
         ]);
         expect(result.byId(2).result).toEqual({ tools: legacyTools(modern.tools, version) });
         const memory = JSON.parse(toolText(result.byId(3))) as { memoryId: string };
@@ -295,7 +300,7 @@ describe("initialize-based MCP sessions over the compiled binary", () => {
         expect(result.responses.some((response) => response.id === 1 || response.id === 2)).toBe(
           false,
         );
-        expect(result.byId(3).result.tools).toHaveLength(5);
+        expect(result.byId(3).result.tools).toHaveLength(10);
         expect(result.byId(3).result.resultType).toBe("complete");
       },
     );
@@ -560,7 +565,7 @@ describe("server/discover, tools/list: required metadata, resultType and cache f
     expect(result.cacheScope).toBe("public");
   });
 
-  cliTest("tools/list: the five tools in a fixed order, strict schemas, cache fields", () => {
+  cliTest("tools/list: the ten tools in a fixed order, strict schemas, cache fields", () => {
     const run1 = mcp(box, lines(request(1, "tools/list"), request(2, "tools/list")));
     const { result } = run1.byId(1);
     expect(result).toEqual(run1.byId(2).result);
@@ -571,6 +576,11 @@ describe("server/discover, tools/list: required metadata, resultType and cache f
       "brief",
       "wake",
       "retract",
+      "supersede",
+      "handoff_save",
+      "handoff_resume",
+      "handoff_take",
+      "handoff_done",
     ]);
     for (const tool of result.tools) {
       expect(tool.inputSchema.type).toBe("object");
@@ -668,7 +678,7 @@ describe("the prescribed protocol errors", () => {
       expect(old.error?.code).toBe(-32022);
       expect(old.error?.data).toEqual({ supported: SUPPORTED_VERSIONS, requested });
       expect(result.byId(2).result.resultType).toBe("complete");
-      expect(result.byId(2).result.tools).toHaveLength(5);
+      expect(result.byId(2).result.tools).toHaveLength(10);
     });
   }
 
@@ -801,7 +811,7 @@ describe("framing faults: malformed, oversized, interleaved, EOF", () => {
       expect(first?.error?.data).toEqual({ maxBytes: MAX });
       expect("id" in (first as object)).toBe(false);
       expect(result.byId(1).result.supportedVersions).toEqual(SUPPORTED_VERSIONS);
-      expect(result.byId(3).result.tools).toHaveLength(5);
+      expect(result.byId(3).result.tools).toHaveLength(10);
     },
   );
 

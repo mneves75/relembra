@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import { closeSync, constants, openSync, readSync, writeSync } from "node:fs";
-import { CliError } from "./errors.js";
+import { CliError } from "../workspace/errors.js";
 
 const CONFIRM_TIMEOUT_MS = 60_000;
 

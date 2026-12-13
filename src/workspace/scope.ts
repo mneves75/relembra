@@ -18,7 +18,13 @@ import { findGuardViolation } from "../guard.js";
 import { MAX_SCOPE_BYTES } from "../render.js";
 import { windowsUserSid } from "../sqlite/database.js";
 import { CliError } from "./errors.js";
-import type { SessionScopes } from "./wake.js";
+/** The scopes a session reads: its own, and the global scope when that is another one. */
+export interface SessionScopes {
+  /** Where every write, pin and maintenance command goes; the principal owns it. */
+  readonly session: string;
+  /** Read beside the session's scope; never the session's scope itself. */
+  readonly global?: string;
+}
 
 /** The environment the CLI reads (docs/CLI.md, Environment). Nothing here comes from arguments. */
 export interface CliEnv {
@@ -95,8 +101,13 @@ export function resolveScope(env: CliEnv, cwd: string): string | undefined {
   const global = resolveGlobalScope(env);
   const given = env.RELEMBRA_SCOPE;
   if (given !== undefined && given !== "") return checkScope(given);
+  return resolveGitScope(env, cwd) ?? global;
+}
+
+/** Always derive the project from Git. Never fall back to a global or configured scope. */
+export function resolveGitScope(env: CliEnv, cwd: string): string | undefined {
   const found = gitProject(env, cwd);
-  if (found === undefined) return global;
+  if (found === undefined) return undefined;
   const hash = createHash("sha256").update(found.key).digest("hex").slice(0, 16);
   return checkScope(`${osUser(env)}/${found.name}-${hash}`);
 }
@@ -220,6 +231,7 @@ function runGit(
   git: { git: string; path: string },
   env: CliEnv,
   args: readonly string[],
+  format: "line" | "records" = "line",
 ): { status: number; stdout: string; stderr: string } {
   const gitEnv: Record<string, string> = { PATH: git.path, LC_ALL: "C", LANGUAGE: "C" };
   for (const name of ["HOME", "XDG_CONFIG_HOME"] as const) {
@@ -234,9 +246,11 @@ function runGit(
     killSignal: "SIGKILL",
     stdio: ["ignore", "pipe", "pipe"],
     shell: false,
-    maxBuffer: 64 * 1024,
+    maxBuffer: format === "records" ? 1024 * 1024 : 64 * 1024,
   });
   if (result.error !== undefined || result.status === null) throw noGit();
+  if (format === "records")
+    return { status: result.status, stdout: result.stdout, stderr: result.stderr ?? "" };
   const stdout = result.stdout.endsWith("\n") ? result.stdout.slice(0, -1) : result.stdout;
   if (result.status === 0 && UNSUPPORTED.test(stdout)) {
     throw new CliError(
@@ -647,4 +661,84 @@ function checkScope(scope: string): string {
     );
   }
   return scope;
+}
+
+/** The hook needs only the identity. Never walk dirty files on session start. */
+export function checkout(env: CliEnv, cwd: string) {
+  const git = hostGit(env, cwd);
+  const top = runGit(git, env, ["-C", cwd, "rev-parse", "--show-toplevel"]);
+  if (top.status !== 0 || !top.stdout)
+    throw new CliError("no-scope", "handoff requires a Git worktree");
+  const root = realpath(top.stdout);
+  const ref = runGit(git, env, ["-C", root, "symbolic-ref", "-q", "HEAD"]);
+  if (ref.status !== 0 && ref.status !== 1) throw noGit();
+  const branch = ref.status === 1 ? null : ref.stdout;
+  return {
+    root,
+    branch,
+    snapshot() {
+      // Status can invoke configured filters. Disable external clean/process filters
+      // instead of running repository-defined programs from an agent's tool call.
+      const filters = runGit(
+        git,
+        env,
+        ["-C", root, "config", "--name-only", "--get-regexp", "^filter[.].*[.](clean|process)$"],
+        "records",
+      );
+      if (filters.status !== 1 && filters.status !== 0) throw noGit();
+      const overrides: string[] = [];
+      for (const key of new Set(filters.stdout.split("\n").filter(Boolean))) {
+        if (!/^filter[.][a-zA-Z0-9._-]+[.](clean|process)$/.test(key)) throw noGit();
+        overrides.push(
+          "-c",
+          `${key}=`,
+          "-c",
+          `${key.slice(0, key.lastIndexOf("."))}.required=false`,
+        );
+      }
+      const result = runGit(
+        git,
+        env,
+        [
+          "-C",
+          root,
+          "--no-optional-locks",
+          "-c",
+          "core.fsmonitor=false",
+          ...overrides,
+          "status",
+          "--porcelain=v2",
+          "--branch",
+          "--no-ahead-behind",
+          "--ignore-submodules=all",
+          "--no-renames",
+          "--untracked-files=all",
+          "-z",
+        ],
+        "records",
+      );
+      if (result.status !== 0) throw noGit();
+      const rows = result.stdout.split("\0");
+      const oid = rows[0]?.match(/^# branch\.oid ([0-9a-f]{40,64}|\(initial\))$/)?.[1];
+      if (
+        !oid ||
+        rows[1] !==
+          `# branch.head ${branch === null ? "(detached)" : branch.replace(/^refs\/heads\//, "")}`
+      )
+        throw new CliError("op-conflict", "checkout changed during inspection; retry");
+      const hash = createHash("sha256");
+      let files = 0;
+      for (const row of rows) {
+        if (!row || row.startsWith("# ")) continue;
+        hash.update(row).update("\0");
+        files++;
+        // Porcelain alone cannot tell two edits to the same dirty file apart.
+        const fields = row.startsWith("1 ") ? 8 : row.startsWith("u ") ? 10 : 1;
+        const name = row.split(" ").slice(fields).join(" ");
+        const info = lstatSync(join(root, name), { bigint: true, throwIfNoEntry: false });
+        if (info) hash.update(`${info.size}:${info.mtimeNs}:${info.ctimeNs}\0`);
+      }
+      return { head: oid === "(initial)" ? null : oid, files, digest: hash.digest("hex") };
+    },
+  };
 }

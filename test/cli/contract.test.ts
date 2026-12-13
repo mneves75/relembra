@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { COMMANDS, ENV_VARS, GLOBAL_FLAGS } from "../../src/cli/commands.js";
-import { ERROR_CODES } from "../../src/cli/errors.js";
+import { ERROR_CODES } from "../../src/workspace/errors.js";
 
 const doc = readFileSync(join(import.meta.dir, "..", "..", "docs", "CLI.md"), "utf8");
 

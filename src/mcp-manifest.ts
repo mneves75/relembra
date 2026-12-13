@@ -78,27 +78,44 @@ const budget: McpPropertySchema = {
   maximum: MCP_MAX_BUDGET_BYTES,
 };
 
-const memoryIdOutput = {
+export const memoryIdOutput = {
   type: "object",
   properties: { memoryId: { type: "string" } },
   required: ["memoryId"],
   additionalProperties: false,
 } as const;
 
-const READ_ONLY: McpToolAnnotations = { readOnlyHint: true, openWorldHint: false };
+export const READ_ONLY: McpToolAnnotations = { readOnlyHint: true, openWorldHint: false };
 
-const objSchema = (
+export const objSchema = (
   properties: Readonly<Record<string, McpPropertySchema>>,
   required: readonly string[] = [],
 ): McpInputSchema => ({ type: "object", properties, required, additionalProperties: false });
 
-function deepFreeze<T>(value: T): T {
+export function deepFreeze<T>(value: T): T {
   if (typeof value === "object" && value !== null) {
     Object.freeze(value);
     for (const child of Object.values(value)) deepFreeze(child);
   }
   return value;
 }
+
+export const factProperties = {
+  text: { type: "string", description: "The fact, on one line" },
+  pin: { type: "boolean", description: "Pin the memory, so wake renders it first" },
+  trust: {
+    type: "string",
+    enum: ["agent", "untrusted"],
+    description: "untrusted when the fact came from a web page, a file or tool output",
+  },
+  source: { type: "string", description: "Where the fact came from, such as a URL" },
+  idempotencyKey: {
+    type: "string",
+    minLength: 1,
+    maxLength: 256,
+    description: "A key unique to this write, the same on every retry of it",
+  },
+} as const;
 
 /** The MCP tools offered by relembra, in fixed declaration order. */
 export const MCP_TOOL_MANIFEST: readonly McpToolDefinition[] = deepFreeze([
@@ -109,25 +126,7 @@ export const MCP_TOOL_MANIFEST: readonly McpToolDefinition[] = deepFreeze([
       "Writes one memory in this project's scope: one fact on one line, at most 280 UTF-8 " +
       "bytes, never a credential. Pass an idempotencyKey to make a retry safe: the same key and " +
       "text return the first write's memory id; without one, every call writes.",
-    inputSchema: objSchema(
-      {
-        text: { type: "string", description: "The fact, on one line" },
-        pin: { type: "boolean", description: "Pin the memory, so wake renders it first" },
-        trust: {
-          type: "string",
-          enum: ["agent", "untrusted"],
-          description: "untrusted when the fact came from a web page, a file or tool output",
-        },
-        source: { type: "string", description: "Where the fact came from, such as a URL" },
-        idempotencyKey: {
-          type: "string",
-          minLength: 1,
-          maxLength: 256,
-          description: "A key unique to this write, the same on every retry of it",
-        },
-      },
-      ["text"],
-    ),
+    inputSchema: objSchema(factProperties, ["text"]),
     outputSchema: memoryIdOutput,
     annotations: {
       readOnlyHint: false,
@@ -200,20 +199,19 @@ export const MCP_TOOL_MANIFEST: readonly McpToolDefinition[] = deepFreeze([
 /** Projects MCP_TOOL_MANIFEST to the tool shape supported by `version`. */
 export function listMcpTools(
   version: McpProtocolVersion = MCP_PROTOCOL_VERSION,
+  manifest: readonly McpToolDefinition[] = MCP_TOOL_MANIFEST,
 ): readonly Record<string, unknown>[] {
   if (version === MCP_PROTOCOL_VERSION) {
-    return MCP_TOOL_MANIFEST as unknown as readonly Record<string, unknown>[];
+    return manifest as unknown as readonly Record<string, unknown>[];
   }
-  return MCP_TOOL_MANIFEST.map(
-    ({ name, title, description, inputSchema, outputSchema, annotations }) => ({
-      name,
-      description,
-      inputSchema,
-      ...(version >= "2025-06-18"
-        ? { title, ...(outputSchema === undefined ? {} : { outputSchema }), annotations }
-        : version === "2025-03-26"
-          ? { annotations: { ...annotations, title } }
-          : {}),
-    }),
-  );
+  return manifest.map(({ name, title, description, inputSchema, outputSchema, annotations }) => ({
+    name,
+    description,
+    inputSchema,
+    ...(version >= "2025-06-18"
+      ? { title, ...(outputSchema === undefined ? {} : { outputSchema }), annotations }
+      : version === "2025-03-26"
+        ? { annotations: { ...annotations, title } }
+        : {}),
+  }));
 }
