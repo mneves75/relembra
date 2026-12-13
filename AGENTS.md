@@ -18,7 +18,8 @@ TypeScript memory core for AI agents. Design: `docs/ARCHITECTURE.md`. Vocabulary
 - Test-first. Every negative result needs a positive control.
 - A fixed bug gets a seeded property in `test/properties/` when one can express the fix
   (`docs/specs/bug-properties.md`). A change to a modeled state machine (MCP session, memory
-  lifecycle, erasure, SQLite open) reruns its TLA+ model (`docs/specs/formal/README.md`).
+  framing, lifecycle, erasure, transfer, WAL or migrations) reruns its TLA+ model and
+  negative controls (`docs/specs/formal/README.md`).
 - Work on a branch, never commit to `main`; merging is the owner's.
 
 ## Checks
@@ -52,7 +53,8 @@ before any script starts.
 
 Local evidence covers only this machine's platform and the actual Bun/Node executables recorded.
 Hosted CI adds Linux x64/arm64, macOS arm64 and Windows x64/arm64 jobs, Node 24.16/26 jobs on Linux
-and Windows, and an informational pi-durable@latest probe; local runs do not attest those cells.
+and Windows, and an informational pi-durable@latest probe. Windows ARM splits both test lanes by file.
+Both shards must pass the required aggregate check. As before, local runs do not attest those cells.
 Keep the shared checks aligned; local release acceptance additionally requires candidate/artifact
 provenance and strict latency acceptance. The main steps, one by one:
 

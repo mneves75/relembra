@@ -52,6 +52,8 @@ mutation and printed a replayable seed. Every mutation was run again on the fina
 | Byte cap off by one without a trailing newline (bf090d9, beta.12) | `too-large` exactly when the UTF-8 bytes exceed `MAX_IMPORT_FILE_BYTES` | import-bounds › a file is too large exactly when its UTF-8 bytes exceed the cap | always count a newline | yes |
 | OptMem import misread the log's end (bf090d9, beta.12) | Zero padding and crash-cut tails import exactly the whole records; an embedded newline or an unterminated non-final chunk is `not-optmem` | optmem › crash tails are dropped; misaligned or unterminated chunks are not-optmem | old tail loop; no newline check; no unterminated check | yes; yes; yes |
 | Wake checked only the memories it showed (e813db7, beta.8) | A row with bad metadata anywhere in the scope is a `TypeError` | render › a wake refuses a store row with bad metadata wherever it falls | final `checkMetadata` loop removed | yes |
+| Brief and find rendered every candidate before applying the byte budget | Return the same whole-line prefix at exact UTF-8 boundaries, read text through the first overflow only and reject invalid metadata even after overflow | render › brief and find stop reading text at the first overflow but check all metadata | eager rendering from beta.16, then removal of tail validation | yes, both |
+| Stored invisible characters can break a rendered line | Keep visible Unicode and valid emoji sequences intact, escape isolated hidden characters as decimal references | render › escaping preserves visible Unicode and emoji but quotes isolated invisible characters | bypass `replaceUnseen` | yes |
 | Budget measured before the egress filter (IMPLEMENTATION-PLAN §10) | wake, brief and find text is within budget after the filter, or `BudgetError` | render › wake, brief and find stay within budget after the egress filter, or refuse | no post-filter size check | yes |
 | An empty rendering recorded exposures (IMPLEMENTATION-PLAN ticket 16) | Filtered text that is empty or white space carries no memory id | render › (same test) | `memoryIds` ignores the filtered text | yes |
 | The in-memory store's `erasures()` was not in seq order (e813db7, beta.8) | `erasures()` and `pendingErasures()` are in seq order whatever the write order; a page after a seq holds the next pending rows | erasure › erasures() and pendingErasures() give seq order whatever the write order | `erasures()` unsorted; `pendingErasures()` unsorted | yes; yes |
@@ -63,6 +65,8 @@ mutation and printed a replayable seed. Every mutation was run again on the fina
 | WAL header with page size 1 or unknown magic read as valid/empty (e813db7, beta.8) | `walImage` returns `undefined` on unknown magic or invalid page size (`1`, non-power-of-2, `<512`, `>65536`), and `main` on `<32` bytes or bad header checksum | wal-image › refuses malformed magic or invalid page size even under a valid header checksum, and returns main on short or stale header | allow `pageSize === 1` | yes |
 | WAL 64 KiB page size (`65536`) rejected (e813db7, beta.8) | `walImage` accepts `65536` in WAL header and replays committed frames | wal-image › accepts 64 KiB pageSize in WAL header | reject `pageSize >= 65_536` | yes |
 | WAL replay with salt mismatch, bad checksum, torn frame, or uncommitted tail (2b56945, beta.1) | `walImage` stops at first salt mismatch, checksum failure, or torn frame and applies only frames up to the last commit | wal-image › applies only committed frames before the first salt mismatch, bad checksum, or torn frame | skip salt check; skip frame checksum; apply uncommitted `pages` | yes; yes; yes |
+| MCP batch acceptance and version negotiation (13a8229, 6048d46, e0b50a3) | The first valid initialize decides the session. Only 2025-03-26 accepts batches | mcp-session › only the first valid initialize decides whether a pipelined batch is accepted | fallback to 2025-03-26 instead of 2025-11-25, or reject batching for 2025-03-26 | yes, seeds 2535984296 and 2535984307 |
+| Producer reuse of a Node `Buffer` overwrote a partial MCP line (beta.16) | A split line survives mutation of the first input buffer | mcp-lines › reusing a Node Buffer cannot overwrite an unterminated line | retain `Buffer.slice()` as in beta.15 | yes, seed 1470563780 |
 | MCP stdio framing across chunk boundaries, CR strip, and buffer reuse (2b56945, beta.1) | `LineSplitter` emits identical `Frame`s regardless of chunk splits (including 1-byte chunks) and buffer mutation | mcp-lines › produces the exact same Frame sequence across arbitrary chunk splits and 1-byte chunks | drop trailing `CR` strip; push uncopied `piece` | yes; yes |
 | `LineSplitter.end()` partial byte accounting and reset on oversized lines (2b56945, beta.1) | `end()` returns `0` when discarding oversized lines, exact partial bytes otherwise, and resets state for reuse | mcp-lines › end() returns partialBytes === 0 when discarding oversized lines, exact buffered size otherwise, and resets cleanly for reuse | drop `#size = 0` in `end()`; drop `#discarding = false` in `end()` | yes; yes |
 | Equivalent SCP/HTTPS/SSH git remotes differed by host case or `.git` (2b56945, beta.1) | `resolveScope` maps equivalent SCP/HTTPS/SSH origins to one scope regardless of host case, `user@`, default port, or `.git` | scope-and-boundaries › resolveScope normalizes equivalent SCP, HTTPS, and SSH origin URLs identically regardless of host case, user@, default port, or .git | drop `.toLowerCase()` on host; drop `.git` strip | yes; yes |
@@ -72,7 +76,10 @@ mutation and printed a replayable seed. Every mutation was run again on the fina
 | Windows ancestor ACL rules and lock-name case folding (7c2b3a2, ab8f6b1, beta.3–beta.4) | `chainRefusal` refuses foreign owners, null DACLs, and foreign allow ACEs beyond read-execute; `storeLockName` folds folder ASCII case | scope-and-boundaries › chainRefusal refuses any foreign allow ACE beyond read-execute, null DACL, or foreign owner | drop leaf `READ_EXECUTE` check; drop `.toLowerCase()` in `storeLockName` | yes; yes |
 | Postgres schema name validation accepted `pg_*` or overlong identifiers (c3a7b8b, e0b50a3) | `openPostgresStore` refuses `pg_*`, uppercase, >63 chars, and invalid `lockTimeoutMs`/`maxAttempts` before touching `client` | scope-and-boundaries › openPostgresStore validates schema names (no pg_*, no uppercase, <=63 chars) and numeric options before touching client | drop `schema.startsWith("pg_")`; widen `SCHEMA_NAME` to 100 chars | yes; yes |
 
-45 bugs/invariants, 44 properties (27 original + 17 added across 5 new files), 69 mutations (37 original + 32 new): all 69 fail without their fix.
+The historical 69 mutation checks are supplemented by the three MCP controls above and
+the rendering controls in the table.
+The new controls exercised a producer that reuses a Node Buffer, the wrong version fallback
+and a batch rejected after negotiating 2025-03-26.
 The `pendingErasures()` mutation removes a sort that predates beta.8; it is the same invariant, kept
 as a control.
 
@@ -89,8 +96,6 @@ seeded in-process property cannot supply:
   locks, role membership ownership (`pg_catalog`), and statement-level retries (beta.8, c3a7b8b,
   e0b50a3). These need real backends and processes. `test/sqlite-*`, `test/postgres-*` and the
   conformance suite cover them.
-- MCP batching and protocol-version negotiation (13a8229, 6048d46, e0b50a3). `test/mcp*.test.ts` and
-  `test/cli/mcp.test.ts` cover it.
 - CLI zoom and redact output escaping. `zoomText` is private, so it is reachable only through the
   binary.
 - The private `inside()` fence in the host git lookup. It is reachable only through the CLI and a git

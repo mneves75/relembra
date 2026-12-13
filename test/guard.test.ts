@@ -430,18 +430,23 @@ describe("guard: credentials", () => {
     await expectRejected("x=password=my=secret123", "credential");
     const longId = `a${"b".repeat(249)}000000`;
     await expectAccepted(longId);
-    const start = performance.now();
+    // Measure synchronous work without charging time descheduled on a busy runner.
+    const cpuMs = (from: NodeJS.CpuUsage) => {
+      const { user, system } = process.cpuUsage(from);
+      return (user + system) / 1000;
+    };
+    const start = process.cpuUsage();
     for (let i = 0; i < 2000; i++) expect(findGuardViolation(longId, 256)).toBeUndefined();
     // Quadratic regex backtracking took ~200 ms for 2000 calls on 256-byte runs; linear is <20 ms.
-    expect(performance.now() - start).toBeLessThan(150);
+    expect(cpuMs(start)).toBeLessThan(150);
     // Compound unquoted assignments (`a=b=c=...`) must also scale linearly, not quadratically.
     const small = `${"a=".repeat(256)}x`;
     const large = `${"a=".repeat(2048)}x`;
     // Warm up JIT, then compare 8x input size.
     expect(findGuardViolation(small, small.length)).toBeUndefined();
     expect(findGuardViolation(large, large.length)).toBeUndefined();
-    const t0 = performance.now();
+    const t0 = process.cpuUsage();
     for (let i = 0; i < 50; i++) expect(findGuardViolation(large, large.length)).toBeUndefined();
-    expect(performance.now() - t0).toBeLessThan(200);
+    expect(cpuMs(t0)).toBeLessThan(200);
   });
 });

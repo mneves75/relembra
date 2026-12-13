@@ -275,19 +275,6 @@ export function frameBytes(kind: RenderingKind): number {
   return utf8Bytes(frame(kind, []));
 }
 
-/**
- * How many entries, from the first, fit in `room` bytes. The first that does not fit ends the
- * prefix, so the composition order is kept and no entry is ever cut.
- */
-function fittingPrefix(entries: readonly Entry[], room: number): number {
-  let used = 0;
-  for (let count = 0; count < entries.length; count++) {
-    used += utf8Bytes((entries[count] as Entry).line) + 1;
-    if (used > room) return count;
-  }
-  return entries.length;
-}
-
 /** The core's default egress filter: every rendering leaves as it is. */
 export const identityEgress: EgressFilter = (rendering) => ({ allow: true, text: rendering });
 
@@ -355,44 +342,50 @@ function carried(entries: readonly Entry[]): MemoryId[] {
 }
 
 /**
- * The wake's entries within `budgetBytes`: the longest prefix of `ordered` in full, then the
- * longest prefix of the remaining memories as index entries. Each memory is rendered only when
- * its turn comes, and the first entry that does not fit ends its part, so a large scope costs
- * no more rendering than the budget holds; every other memory's metadata is still checked.
+ * Fill the longest whole-line prefix, switching from full text to ids only for a wake.
+ * Even after the first overflow in each part, corrupt metadata must still fail the read.
  */
-export function wakeEntries(ordered: readonly Memory[], budgetBytes: number): Entry[] {
-  let room = budgetBytes - frameBytes("wake");
+function budgetedEntries(
+  kind: RenderingKind,
+  budgetBytes: number,
+  ...groups: (readonly Memory[])[]
+): Entry[] {
+  let room = budgetBytes - frameBytes(kind);
   const entries: Entry[] = [];
-  let next = 0;
-  for (const toEntry of [fullEntry, indexEntry]) {
-    for (; next < ordered.length; next++) {
-      const entry = toEntry(ordered[next] as Memory);
-      const bytes = utf8Bytes(entry.line) + 1;
-      if (bytes > room) break;
-      room -= bytes;
-      entries.push(entry);
+  const tryAppend = (entry: Entry) => {
+    const bytes = utf8Bytes(entry.line) + 1;
+    if (bytes > room) return false;
+    room -= bytes;
+    entries.push(entry);
+    return true;
+  };
+  let phase: "full" | "index" | "validate" = "full";
+  for (const memories of groups) {
+    for (const memory of memories) {
+      if (phase === "full") {
+        if (tryAppend(fullEntry(memory))) continue;
+        phase = kind === "wake" ? "index" : "validate";
+      } else {
+        checkMetadata(memory);
+      }
+      if (phase === "index" && !tryAppend(indexEntry(memory))) phase = "validate";
     }
   }
-  // A store or host bug is refused wherever its memory falls, not only within the budget.
-  for (const memory of ordered.slice(carried(entries).length)) checkMetadata(memory);
   return entries;
 }
 
-/**
- * The brief's entries within `budgetBytes`: the longest prefix of the ranked memories in full,
- * then their summaries (briefSummaries). A brief has no index.
- */
+export function wakeEntries(ordered: readonly Memory[], budgetBytes: number): Entry[] {
+  return budgetedEntries("wake", budgetBytes, ordered);
+}
+
 export function briefEntries(
   ranked: readonly Memory[],
   summaries: readonly Memory[],
   budgetBytes: number,
 ): Entry[] {
-  const full = [...ranked, ...summaries].map(fullEntry);
-  return full.slice(0, fittingPrefix(full, budgetBytes - frameBytes("brief")));
+  return budgetedEntries("brief", budgetBytes, ranked, summaries);
 }
 
-/** find's entries within `budgetBytes`: the longest prefix of the ranked memories in full. */
 export function findEntries(ranked: readonly Memory[], budgetBytes: number): Entry[] {
-  const full = ranked.map(fullEntry);
-  return full.slice(0, fittingPrefix(full, budgetBytes - frameBytes("find")));
+  return budgetedEntries("find", budgetBytes, ranked);
 }

@@ -8,6 +8,12 @@ import { join } from "node:path";
 
 interface WorkflowJob {
   readonly name?: string;
+  readonly if?: string;
+  readonly env?: Readonly<Record<string, string>>;
+  readonly steps?: readonly {
+    readonly run?: string;
+    readonly env?: Readonly<Record<string, string>>;
+  }[];
   readonly needs?: string | readonly string[];
   readonly strategy?: {
     readonly matrix?: Readonly<Record<string, unknown>>;
@@ -85,6 +91,23 @@ describe("contract: ci.yml required checks and DAG", () => {
     expect(expanded).toContain("attest cli binaries");
     expect(expanded).toContain("pi-durable (latest, informational)");
     expect(new Set(expanded).size).toBe(expanded.length);
+  });
+
+  test("Windows ARM runs both shards and its required check fails closed", () => {
+    const { jobs } = loadWorkflow();
+    const arm = jobs["bun-windows-arm"];
+    expect(arm?.needs).toBe("cli-windows");
+    expect(arm?.env?.["SHARD"]).toBe(`\${{ matrix.shard }}`);
+    expect(arm?.strategy?.matrix?.["shard"]).toEqual(["1/2", "2/2"]);
+    expect(
+      arm?.steps?.some((step) => step.run?.includes('bun run test:all --shard="$SHARD"')),
+    ).toBe(true);
+    const check = jobs["bun-windows-arm-result"];
+    expect(check?.name).toBe("bun (windows-11-arm)");
+    expect(check?.needs).toBe("bun-windows-arm");
+    expect(check?.if).toBe("always()");
+    expect(check?.steps?.[0]?.env?.["RESULT"]).toBe(`\${{ needs.bun-windows-arm.result }}`);
+    expect(check?.steps?.[0]?.run).toBe('test "$RESULT" = success');
   });
 
   test("Unix test jobs depend only on cli-unix, Windows test jobs on cli-windows, attest on both", () => {

@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -16,8 +17,8 @@ import { join } from "node:path";
 // build/cli.ts skips the build when bin/relembra.stamp matches. A skipped build must still leave a
 // binary and a bin/relembra.sha256 that belong together and to these sources, because install.sh
 // trusts that pair. Each test runs the real build/cli.ts on a one-line CLI in a throwaway project,
-// so the repository's own bin/ is never touched. Each test creates its own project and builds
-// any prerequisite it needs, independently of the other tests.
+// so the repository's own bin/ is never touched. Build a pristine project once. Every mutation
+// uses a private copy, so no test can repair the files another test is meant to exercise.
 
 // Stable Bun has no --aot, so CI's stable-Bun jobs cannot build; see test/build-flags.test.ts.
 const { RELEMBRA_SKIP_BUILD_TOOLCHAIN } = process.env;
@@ -65,13 +66,25 @@ function expectBuilt(result: { status: number | null; out: string }): void {
 }
 
 describe.skipIf(SKIP)("the CLI build cache", () => {
-  beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), "relembra-build-cache-"));
+  let pristine = "";
+  let firstBuild: ReturnType<typeof build>;
+  beforeAll(() => {
+    pristine = mkdtempSync(join(tmpdir(), "relembra-build-cache-"));
+    root = pristine;
     mkdirSync(join(root, "src", "cli"), { recursive: true });
     mkdirSync(join(root, "build"));
     writeFileSync(main(), 'console.log("probe");\n');
     copyFileSync(join(import.meta.dir, "..", "build", "cli.ts"), join(root, "build", "cli.ts"));
+    firstBuild = build();
+  }, TIMEOUT);
+  afterAll(() => {
+    if (pristine) rmSync(pristine, { recursive: true, force: true });
   });
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "relembra-build-case-"));
+    cpSync(pristine, root, { recursive: true });
+    expectBuilt(firstBuild);
+  }, TIMEOUT);
   afterEach(() => {
     if (root) rmSync(root, { recursive: true, force: true });
   });
@@ -79,7 +92,7 @@ describe.skipIf(SKIP)("the CLI build cache", () => {
   test(
     "a first build writes the binary and its sha256 file",
     () => {
-      expectBuilt(build());
+      expect(readFileSync(stamp(), "utf8")).toContain(sha256(bin()));
     },
     TIMEOUT,
   );
@@ -88,7 +101,6 @@ describe.skipIf(SKIP)("the CLI build cache", () => {
   test(
     "an unchanged build is skipped and leaves every file as it was",
     () => {
-      expectBuilt(build());
       const before = [sha256(bin()), readFileSync(sums(), "utf8"), readFileSync(stamp(), "utf8")];
       const result = build();
       expect(result.out).toContain(`bin/${NAME} is up to date`);
@@ -103,7 +115,6 @@ describe.skipIf(SKIP)("the CLI build cache", () => {
   test(
     "a binary changed after the build is rebuilt",
     () => {
-      expectBuilt(build());
       changeBinary();
       expectBuilt(build());
     },
@@ -113,7 +124,6 @@ describe.skipIf(SKIP)("the CLI build cache", () => {
   test(
     "a sha256 file that does not match the binary is rebuilt",
     () => {
-      expectBuilt(build());
       writeFileSync(sums(), `deadbeef  ${NAME}\n`);
       expectBuilt(build());
     },
@@ -123,7 +133,6 @@ describe.skipIf(SKIP)("the CLI build cache", () => {
   test(
     "a sha256 file that names another file is rebuilt",
     () => {
-      expectBuilt(build());
       writeFileSync(sums(), `${sha256(bin())}  other\n`);
       expectBuilt(build());
     },
@@ -133,7 +142,6 @@ describe.skipIf(SKIP)("the CLI build cache", () => {
   test(
     "a binary replaced together with a matching sha256 file is rebuilt",
     () => {
-      expectBuilt(build());
       changeBinary();
       writeFileSync(sums(), `${sha256(bin())}  ${NAME}\n`);
       expectBuilt(build());
@@ -145,7 +153,6 @@ describe.skipIf(SKIP)("the CLI build cache", () => {
   test(
     "a build stamped by another Bun revision is rebuilt",
     () => {
-      expectBuilt(build());
       const recorded = readFileSync(stamp(), "utf8");
       expect(recorded).toContain(Bun.revision);
       writeFileSync(stamp(), recorded.replace(Bun.revision, "0".repeat(Bun.revision.length)));
@@ -157,7 +164,6 @@ describe.skipIf(SKIP)("the CLI build cache", () => {
   test(
     "a failed rebuild exits nonzero",
     () => {
-      expectBuilt(build());
       writeFileSync(main(), 'import "./missing.ts";\n');
       const result = build();
       expect(result.out).toContain("bun build failed");

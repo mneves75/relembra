@@ -17,17 +17,18 @@ bounds". It is not a proof for every size.
 | M7 WAL scrub | `wal_scrub.redacted` and `scrubbed` counters; `HandleState` (`open`, `closing`, `closed`) and `ScrubPhase` | redaction commit (`markScrub`), `scrubWal` (`reading_mark`, `truncating`, `clearing_mark`, `retruncating`), `beginClose`, reopen | `src/sqlite/index.ts` `scrubWal`, `beginClose`, `enqueue`, `:239` `markScrub`, `:556-558` | yes, `WalScrub.tla` | Concurrent handles and readers race WAL checkpoints; `clearScrub` must advance only to the count read before truncation |
 | M8 Postgres migration | `schemaExists`, `schemaOwner`, `ver`, `advLock`, `staleCatalog`, `MigrationPhase` (`preflight`, `acquiring_lock`, `preparing_schema`, `applying`, `done`) | `preflightMigration`, `pg_advisory_xact_lock`, `LOCK TABLE pg_catalog.pg_namespace`, `CREATE SCHEMA IF NOT EXISTS`, `checkSchemaOwnership`, `schemaVersion`, `applyPendingMigrations` | `src/postgres/migrations.ts` `migrate`, `preflightMigration`, `applyPendingMigrations`, `checkSchemaOwnership`, `schemaVersion` | yes, `PostgresMigration.tla` | Pooled openers race schema creation, catalog invalidations, ownership checks, and version upgrades |
 | pi-durable takeover and crash | none of its own: the store's fence epoch per key, and op-id replay | advanceFence, enforceFence, integrationOpId | `src/relembra.ts:1107`, `:1113`; `src/pi-durable/index.ts:313` | no | A takeover is one monotone epoch, compared and raised inside the store transaction it guards. Each write is one transaction keyed by its op id. With no interleaving inside the library, a model would restate the code. `test/pi-durable-takeover.test.ts` and `test/pi-durable-crash.test.ts` cover it |
-| MCP line splitter | `SplitterState` (`accumulating`, `discarding`) | `push` (`#appendPiece`, `#enterDiscarding`, `#completeLine`), `end` | `src/cli/mcp-lines.ts` `LineSplitter` | no | Single-threaded with two explicit states; `test/mcp-lines.test.ts` covers it |
+| M9 MCP line splitter | `SplitterState` (accumulating, discarding), owned partial bytes | receive, producer buffer reuse, newline or EOF reset | `src/cli/mcp-lines.ts` `LineSplitter` | yes, `McpFraming.tla` | A producer may overwrite a read buffer after each push |
+| M10 Rendering budget | Full → optional wake index → validate only | Accept a whole row, try a shorter index, or stop emitting | `src/render.ts` `budgetedEntries` | yes, `RenderBudget.tla` | Tail corruption must still refuse the read |
 
 ## How to run
 
-The checker is [everystate](https://github.com/mattzcarey/everystate) 0.4.1. It is a TLC
+The checker is [everystate](https://github.com/mattzcarey/everystate) 0.4.9. It is a TLC
 re-implementation with TLC's config format, exit codes (0 pass, 12 invariant violated, 13 action
 property violated) and output. It is not a dependency of this repository. Install it in an
 empty directory outside the checkout, then run, for example:
 
 ```sh
-npm install everystate@0.4.1
+npm install everystate@0.4.9
 npx everystate -workers 4 -config <repo>/docs/specs/formal/McpSession.cfg <repo>/docs/specs/formal/McpSession.tla
 ```
 
@@ -36,6 +37,10 @@ below are everystate's own counts, from that command with each config.
 
 | Config | Result | States generated / distinct | Depth |
 | --- | --- | --- | --- |
+| `RenderBudget.cfg` | pass | 6,186 / 690 | 6 |
+| `RenderBudget-skipped.cfg` | `ValidateAll` violated (control, exit 12) | 535 / 146 | 4 |
+| `McpFraming.cfg` | pass | 1,535 / 512 | 10 |
+| `McpFraming-aliased.cfg` | `Owned` violated (control, exit 12) | 7 / 6 | 3 |
 | `McpSession.cfg` | pass | 71,894 / 32,962 | 14 |
 | `McpSession-large.cfg` | pass | 14,408,635 / 6,541,926 | 20 |
 | `McpSession-cancel-init.cfg` | `InitAnswered` violated (control, exit 12) | 3,205 / 1,781 | 5 |
@@ -51,7 +56,7 @@ below are everystate's own counts, from that command with each config.
 | `TransferReplay-no-await.cfg` | `NoLiveOverAwaitingTombstone` violated (control, exit 12) | 37 / 37 | 3 |
 | `WalScrub.cfg` | pass | 49,219 / 15,282 | 30 |
 | `WalScrub-buggy-clear.cfg` | `NoLostScrub` violated (control, exit 12) | 397 / 203 | 8 |
-| `PostgresMigration.cfg` | pass | 940 / 598 | 22 |
+| `PostgresMigration.cfg` | pass | 952 / 598 | 22 |
 | `PostgresMigration-unlocked.cfg` | `NeverTouchNewer` violated (control, exit 12) | 913 / 470 | 11 |
 
 Each passing model also has mutations as positive controls. Each mutation is one textual change
@@ -78,6 +83,17 @@ committed. Each row gives the change, so it can be reapplied.
 | M6 | `EnforceAwait = FALSE` (`TransferReplay-no-await.cfg`: skips `awaiting_tombstone` and `awaiting_redact` guards) | `NoLiveOverAwaitingTombstone` (exit 12) |
 | M7 | `BuggyClear = TRUE` (`WalScrub-buggy-clear.cfg`: `clearScrub` writes current `redacted` instead of `before.redacted`) | `NoLostScrub` (exit 12) |
 | M8 | `UseAdvisoryLock = FALSE` (`PostgresMigration-unlocked.cfg`: skips `pg_advisory_xact_lock`) | `NeverTouchNewer` (exit 12) |
+
+## M9: MCP partial-line ownership (`McpFraming.tla`)
+
+A line that spans reads must retain exactly the bytes the producer supplied. With two byte
+values and a cap of eight, the model checks every held prefix, discarding after overflow,
+and reset at a delimiter or EOF. The aliasing control finds a three-state counterexample:
+receive a zero, let the producer change it to one, and observe that the retained byte changed.
+This happens with Node's `Buffer.slice()`. The parser now copies partial lines into its own
+growing array and decodes complete lines synchronously. The model abstracts UTF-8 decoding,
+CR stripping, and frame emission. The seeded tests in `test/properties/mcp-lines.test.ts`
+check those against a whole-stream oracle and reproduce producer reuse.
 
 ## M5: MCP stdio session (`McpSession.tla`)
 
@@ -307,3 +323,17 @@ Invariants and properties:
 Bounds: `PostgresMigration.cfg` uses 2 openers with `Old = 1`, `Cur = 2`, `New = 3`.
 `PostgresMigration-unlocked.cfg` (`UseAdvisoryLock = FALSE`) fails `NeverTouchNewer` at depth 11
 (exit 12).
+
+## M10: Rendering budget
+
+`RenderBudget.tla` starts after the empty frame has been paid for. It explores five rows
+and six remaining byte units. Full entries cost one to four units, index entries one to
+three, including separators. Only a wake can switch to the index. Each row may have
+invalid metadata. The invariants check that emitted rows form a prefix, that their
+total cost plus the remaining space stays constant, and that invalid metadata refuses
+the result even after overflow. UTF-8 encoding, filtering and retrieval are outside the
+model. The seeded rendering tests compare actual UTF-8 boundaries to eager output.
+
+With tail validation removed, a three-unit row fits, a four-unit row overflows, and a
+third row carries invalid metadata. The unchecked reader accepts that input. The
+negative control detects the violation at depth four.
