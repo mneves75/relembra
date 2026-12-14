@@ -1,7 +1,7 @@
 import { afterEach, expect } from "bun:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
@@ -12,6 +12,7 @@ import {
   exportedText,
   git,
   ok,
+  posixCliTest,
   refused,
   type Sandbox,
   sandbox,
@@ -119,6 +120,36 @@ cliTest("the same scope never crosses branches, checkouts or detached HEAD", () 
   refused(box, resume, 1, "not-found", { env: { RELEMBRA_SCOPE: "another" } });
   refused(box, resume, 2, "no-scope", { cwd: box.home, env: { RELEMBRA_SCOPE: box.scope } });
 });
+
+posixCliTest("a warning about an unreadable directory makes checkout drift unknown", () => {
+  start();
+  ok(box, [...save, text]);
+  expect(ok(box, resume).changed).toBe(false);
+  const dir = join(box.repo, "inaccessible");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "dirty"), "changed");
+  chmodSync(dir, 0o000);
+  try {
+    expect(ok(box, resume)).toMatchObject({ current: null, changed: null });
+  } finally {
+    chmodSync(dir, 0o700);
+  }
+  expect(ok(box, resume).changed).toBe(true);
+});
+
+if (process.platform === "linux") {
+  cliTest("a dirty filename outside UTF-8 makes the handoff comparison unavailable", () => {
+    start();
+    ok(box, [...save, text]);
+    writeFileSync(join(box.repo, "valid-�"), "changed");
+    expect(ok(box, resume).changed).toBe(true);
+    writeFileSync(
+      Buffer.concat([Buffer.from(join(box.repo, "invalid-")), Buffer.from([0xff])]),
+      "other",
+    );
+    expect(ok(box, resume)).toMatchObject({ current: null, changed: null });
+  });
+}
 
 cliTest("partial setup is recoverable and a damaged checkpoint never echoes raw bytes", () => {
   start();

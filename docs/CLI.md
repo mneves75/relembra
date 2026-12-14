@@ -329,7 +329,7 @@ Other actions return JSON with `state`, `revision`, `agent`, `text`, `savedAt`, 
 `current` and `changed`. The usual `--json` envelope puts these in `data`. Snapshots compare HEAD
 and a digest of Git status plus metadata for dirty paths, including staged and untracked files.
 A save compares against itself. If status is unavailable (for example, a timeout or over 1 MiB
-of output or a dirty path outside UTF-8), the unavailable snapshot and `changed` are null.
+of output, a warning on Git status or a dirty path outside UTF-8), the unavailable snapshot and `changed` are null.
 Git names used for checkout identity must be valid UTF-8. A malformed checkpoint returns
 `integrity` from `resume` or `take` without changing the revision. Review Git manually even when
 `changed` is false. Ignored files and submodule changes are excluded. Revisions coordinate

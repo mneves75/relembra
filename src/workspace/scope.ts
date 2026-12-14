@@ -723,7 +723,8 @@ export function checkout(env: CliEnv, cwd: string) {
         ],
         "records",
       );
-      if (result.status !== 0) throw noGit();
+      // Git exits successfully even when it warns that it could not scan a directory.
+      if (result.status !== 0 || result.stderr.trim() !== "") throw noGit();
       const rows = result.stdout.split("\0");
       const oid = rows[0]?.match(/^# branch\.oid ([0-9a-f]{40,64}|\(initial\))$/)?.[1];
       if (
