@@ -30,8 +30,8 @@ export interface Migration {
 /**
  * Version 1 is SQLite's version 4, the first Postgres schema: the event log, the derived view,
  * tombstones, op records, fences, the erasure outbox, import checkpoints, ticket 19's term index,
- * and the store-lock row every mutation takes first (IMPLEMENTATION-PLAN §4.4). Each later version
- * matches the SQLite version after it: version 2 is SQLite's 5, version 3 SQLite's 6.
+ * and the store-lock row every mutation takes first (IMPLEMENTATION-PLAN §4.4). Version 2 is
+ * SQLite's 5, version 3 SQLite's 6. Version 4 widens only the Postgres revision column.
  */
 export const MIGRATIONS: readonly Migration[] = [
   {
@@ -162,6 +162,10 @@ export const MIGRATIONS: readonly Migration[] = [
         SELECT o.seq, c.value ->> 'id', c.value ->> 'kind'
         FROM ${s}.erasure_outbox AS o, pg_catalog.jsonb_array_elements(o.carriers::jsonb) AS c(value)`,
     ],
+  },
+  {
+    version: 4,
+    statements: (s) => [`ALTER TABLE ${s}.memories ALTER COLUMN revision_number TYPE bigint`],
   },
 ];
 

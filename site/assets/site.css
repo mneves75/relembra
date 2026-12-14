@@ -1428,7 +1428,6 @@ html[lang="en"] :is(.bar, .inst__acts) .btn > [lang="pt-BR"] {
     transition: clip-path 0.2s var(--ease);
   }
   .btn,
-  .seg button,
   a {
     transition:
       background-color 0.15s ease-out,

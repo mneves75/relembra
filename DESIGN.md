@@ -114,6 +114,9 @@ and change language. Opening the native FAQ intentionally moves the following qu
 
 ## Motion
 
+Segmented controls switch foreground and background together. Interpolating their inverse
+colors makes the selected label briefly disappear.
+
 One authored moment: as the hero's byte count passes 140, the textarea's letterforms condense
 from wdth 100 toward 75 at 280, and the ruler's ticks fill in orange toward the end. Fills move
 by `clip-path`. Everything else is still. Every transition sits inside

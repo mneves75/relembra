@@ -212,15 +212,15 @@ is the library's host: it decides the scope and the principal, never the agent c
 | `bad-scope` | 2 | `RELEMBRA_SCOPE` or the derived scope is blank, over 256 bytes, or holds invisible or control characters | the guard rule |
 | `invalid-argument` | 2 | The library refused an out-of-range argument, an invalid pagination cursor, or an identifier (principal id, memory id, fence key, carrier id or kind) that breaks the identifier rule (`docs/FORMAT.md`, "Identifiers") | `<field>:<rule>` for an identifier (`principal-id`, `memory-id`, `fence-key`, `carrier-id`, `carrier-kind`; a bad scope stops earlier as `bad-scope`), such as `memory-id:control-character` or `memory-id:ill-formed`; `cursor:malformed` or `cursor:scope-mismatch` for a cursor; none for an out-of-range argument |
 | `unsafe-runtime-env` | 2 | `BUN_OPTIONS` or `BUN_BYTECODE_ORDER_OUT` is set, or a runtime option reached the binary | |
-| `guard` | 1 | The memory's text broke a guard rule; stdin past 282 bytes (280 and a `\r\n`) is `too-long` at once | `blank`, `too-long`, `ill-formed`, `multi-line`, `bidi-character`, `zero-width-character`, `control-character`, `format-character`, `invisible-character`, `credential` |
+| `guard` | 1 | A memory, handoff text or agent label broke a guard rule. For a note, stdin past 282 bytes (280 and a `\r\n`) is `too-long` at once | `blank`, `too-long`, `ill-formed`, `multi-line`, `bidi-character`, `zero-width-character`, `control-character`, `format-character`, `invisible-character`, `credential` |
 | `input-timeout` | 1 | Stdin did not end within 5 seconds | |
 | `owner-confirmation-required` | 1 | Owner trust was not confirmed at the terminal (see Trust) | `no-tty`, `mismatch`, `timeout` |
 | `provenance` | 1 | A provenance field was refused | `<field>:<rule>`, such as `agent:multi-line` or `trust:above-sources` |
 | `scope-denied` | 1 | The principal lacks an access right | `read`, `write`, `pin`, `own` |
-| `not-found` | 1 | No memory this principal may see has the id, including one in another scope | |
+| `not-found` | 1 | No visible memory has the id, or the current handoff slot is empty | |
 | `memory-state` | 1 | The memory's status refuses the operation | `retracted`, `superseded`, `redacted` |
 | `summary-supersede` | 1 | `supersede` named a summary: retract it and submit a new one | |
-| `op-conflict` | 1 | The op id was used for a different payload | |
+| `op-conflict` | 1 | The op id was used for a different payload, the handoff revision conflicts, or the checkout changed during inspection | |
 | `budget` | 1 | `--budget` cannot hold the rendering's frame | |
 | `source-changed` | 1 | A summary source is no longer at the given revision | |
 | `plan-changed` | 1 | What `retract`, `redact`, `supersede` or `sweep` would change kept changing while it previewed and confirmed: three plans in a row (see Trust) | |
@@ -232,7 +232,7 @@ is the library's host: it decides the scope and the principal, never the agent c
 | `store-unverified` | 3 | SQLite could not verify the store's schema | |
 | `store-busy` | 3 | Another writer held the lock past the busy timeout | |
 | `wal-scrub` | 3 | A redaction's old pages could not yet be truncated from the WAL | |
-| `integrity` | 3 | `check` found corruption | `sqlite`, `event-json`, `event-format` |
+| `integrity` | 3 | `check` found corruption or the stored checkpoint is incomplete | `sqlite`, `event-json`, `event-format` for store checks |
 | `store` | 3 | Any other SQLite or file-system error on the store | |
 | `internal` | 3 | A bug: an error the CLI does not recognise | |
 
@@ -329,7 +329,9 @@ Other actions return JSON with `state`, `revision`, `agent`, `text`, `savedAt`, 
 `current` and `changed`. The usual `--json` envelope puts these in `data`. Snapshots compare HEAD
 and a digest of Git status plus metadata for dirty paths, including staged and untracked files.
 A save compares against itself. If status is unavailable (for example, a timeout or over 1 MiB
-of output), the unavailable snapshot and `changed` are null. Review Git manually even when
+of output or a dirty path outside UTF-8), the unavailable snapshot and `changed` are null.
+Git names used for checkout identity must be valid UTF-8. A malformed checkpoint returns
+`integrity` from `resume` or `take` without changing the revision. Review Git manually even when
 `changed` is false. Ignored files and submodule changes are excluded. Revisions coordinate
 cooperating writers. Any local agent with the latest revision can take over again after a crash.
 They cannot stop other processes editing files. During a rebase or bisect a detached checkout

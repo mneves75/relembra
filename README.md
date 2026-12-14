@@ -25,7 +25,7 @@ and storage (an adapter). relembra enforces the rules:
 - **Measured.** An evaluation harness with leak, scope, retrieval and wake-coverage gates, plus
   controls that must fail. Results: [docs/eval/](docs/eval/).
 
-Version: 1.0.0-beta.17, a beta ([changelog](CHANGELOG.md),
+Source version: 1.0.0-beta.18, a beta ([changelog](CHANGELOG.md),
 [releases](https://github.com/mneves75/relembra/releases)). Release procedure:
 [docs/RELEASE.md](docs/RELEASE.md).
 Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -67,6 +67,11 @@ Entry points:
 Export, import and OptMem import: [docs/FORMAT.md](docs/FORMAT.md).
 
 ### Postgres
+
+**Upgrading to beta.18.** Stop older clients first. The first open migrates schema 3
+to [schema 4](docs/FORMAT.md#postgres-layout-schema-version-4) to store the full portable
+revision range. Budget time and disk space for a rewrite of the memories table under
+an exclusive lock. Earlier clients refuse the upgraded schema. Back up before upgrading.
 
 To share one memory between machines, pass your own Postgres client; relembra installs no
 driver. The client needs two methods: `query(text, params)` resolving rows, and
@@ -193,7 +198,7 @@ registry.install(
 - **Bounded errors.** Invalid tool arguments get a fixed error that quotes none of the input.
 - **Erasure.** Every rendering a conversation receives is recorded for the carrier
   `<hostNamespace>/<conversationId>` (kind `pi-durable`) first, so `hostNamespace` must pass the
-  identifier rule within 512 bytes. After a redaction, `memory.deliverErasures(hook)` hands the
+  identifier rule within 495 UTF-8 bytes. The slash and conversation ID reserve 17 more bytes. After a redaction, `memory.deliverErasures(hook)` hands the
   host each conversation that held the text.
 - **No way back past pi-durable 1.4.0.** Opening a pi-durable SQLite storage with 1.4.0 migrates
   it to schema version 2, which 1.3.0 and earlier cannot open (pi-durable's CHANGELOG, 1.4.0).
@@ -246,7 +251,7 @@ has a checksum and no attestation.
 
 Before replacing an installed executable, retain a backup and its hash. Verify installed bytes
 against the release checksum and export metadata from a disposable store
-(`relembra: "1.0.0-beta.17"`); `relembra --version` prints the version the binary was built as. The [release procedure](docs/RELEASE.md) covers isolated checks and
+(`relembra: "1.0.0-beta.18"`); `relembra --version` prints the version the binary was built as. The [release procedure](docs/RELEASE.md) covers isolated checks and
 rollback without opening a live memory store. After verification, `relembra init` prints the
 session hook and `relembra mcp-config` prints MCP client config JSON; `relembra doctor` inspects
 runtime, fenced git discovery, scope resolution, MCP defaults and read-only SQLite diagnostics.

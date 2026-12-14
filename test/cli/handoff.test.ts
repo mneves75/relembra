@@ -138,6 +138,39 @@ cliTest("partial setup is recoverable and a damaged checkpoint never echoes raw 
   ok(box, ["handoff", "done", "--rev", saved.revision]);
 });
 
+cliTest("resume and take reject incomplete checkpoints without updating the revision", () => {
+  start();
+  const saved = ok(box, [...save, text]);
+  const db = new DatabaseSync(join(box.relembraHome, "handoffs", "active.db"));
+  try {
+    const row = db.prepare("SELECT body FROM active WHERE revision=?").get(saved.revision);
+    const original = JSON.parse(String(row?.["body"]));
+    const write = db.prepare("UPDATE active SET body=? WHERE revision=?");
+    for (const patch of [
+      { savedAt: undefined },
+      { savedAt: "yesterday" },
+      { snapshot: { digest: original.snapshot.digest } },
+      { snapshot: { ...original.snapshot, files: -1 } },
+      { snapshot: { ...original.snapshot, head: "truncated" } },
+      { snapshot: { ...original.snapshot, digest: "partial" } },
+    ]) {
+      write.run(JSON.stringify({ ...original, ...patch }), saved.revision);
+      refused(box, resume, 3, "integrity");
+      refused(box, ["handoff", "take", "--rev", saved.revision], 3, "integrity");
+    }
+    write.run(JSON.stringify({ ...original, snapshot: null }), saved.revision);
+    expect(ok(box, resume)).toMatchObject({
+      revision: saved.revision,
+      snapshot: null,
+      changed: null,
+    });
+    write.run(row?.["body"] as string, saved.revision);
+    expect(ok(box, resume)).toMatchObject({ revision: saved.revision, changed: false });
+  } finally {
+    db.close();
+  }
+});
+
 cliTest("two processes competing for the same revision have one winner", async () => {
   start();
   const saved = ok(box, [...save, text]);

@@ -241,7 +241,6 @@ function runGit(
   // Git 2.38 and later then refuse a bare repository found by walking up, as repoMarker does.
   const result = spawnSync(git.git, ["-c", "safe.bareRepository=explicit", ...args], {
     env: gitEnv,
-    encoding: "utf8",
     timeout: GIT_TIMEOUT_MS,
     killSignal: "SIGKILL",
     stdio: ["ignore", "pipe", "pipe"],
@@ -249,9 +248,16 @@ function runGit(
     maxBuffer: format === "records" ? 1024 * 1024 : 64 * 1024,
   });
   if (result.error !== undefined || result.status === null) throw noGit();
-  if (format === "records")
-    return { status: result.status, stdout: result.stdout, stderr: result.stderr ?? "" };
-  const stdout = result.stdout.endsWith("\n") ? result.stdout.slice(0, -1) : result.stdout;
+  // Replacement decoding could collapse distinct Git names into the same checkout key.
+  let raw: string;
+  try {
+    raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(result.stdout);
+  } catch {
+    throw new CliError("no-scope", "git returned a name outside UTF-8", "unsupported-path");
+  }
+  const stderr = result.stderr?.toString("utf8") ?? "";
+  if (format === "records") return { status: result.status, stdout: raw, stderr };
+  const stdout = raw.endsWith("\n") ? raw.slice(0, -1) : raw;
   if (result.status === 0 && UNSUPPORTED.test(stdout)) {
     throw new CliError(
       "no-scope",
@@ -259,7 +265,7 @@ function runGit(
       "unsupported-path",
     );
   }
-  return { status: result.status, stdout, stderr: result.stderr ?? "" };
+  return { status: result.status, stdout, stderr };
 }
 
 /**

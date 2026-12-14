@@ -5,6 +5,13 @@ Dated entries, newest first. Keep out secrets, local paths, private names and se
 the repository is public. Code and procedure live in their own files; this file holds only what
 those files cannot say: the mistake, the dead end, the thing that turned out to matter.
 
+## 2026-12-14: portability checks
+
+- A portable revision above the signed 32-bit boundary needs both a wide Postgres column
+  and a wide parameter cast. Test the last 32-bit value, its successor and the last safe integer.
+- Git can emit non-UTF-8 bytes on POSIX. Test malformed byte sequences alongside a literal
+  replacement character to distinguish decoding failure from a valid filename.
+
 ## 2026-12-12: measuring budgeted rendering
 
 - Compare the complete output with an eager reference across UTF-8 boundaries. A small

@@ -163,6 +163,22 @@ describePostgres("postgres store: contention and transactions (IMPLEMENTATION-PL
     await admin.close();
   });
 
+  test("Postgres round-trips the full portable revision range", async () => {
+    const store = await open();
+    const memory = await relembraOver(store, "wide").note(null, {
+      scope: SCOPE,
+      text: "Wide portable revision.",
+      provenance,
+    });
+    for (const number of [2147483647, 2147483648, Number.MAX_SAFE_INTEGER]) {
+      await store.transaction(async (tx) => {
+        await tx.putMemory({ ...memory, revision: { ...memory.revision, number } });
+      });
+      const [stored] = await store.recall({ scopes: [SCOPE], limit: 1 });
+      expect(stored?.revision.number).toBe(number);
+    }
+  });
+
   // Reserved words are valid names: the store quotes the schema wherever it names it.
   for (const name of ["user", "select"]) {
     test(`a schema named ${name} opens, writes and reads`, async () => {
