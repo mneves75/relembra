@@ -284,7 +284,21 @@ describePostgres("postgres migrations (IMPLEMENTATION-PLAN §4.5)", () => {
     await openPostgresStore({ client: client(), schema });
   });
 
-  // Its contents after the upgrade are checked by "the golden schema-v1 fixture migrates to 3".
+  test("a populated schema 3 preserves old rows and accepts wide revisions after upgrade", async () => {
+    await restoreFixture(schema);
+    await migrate(client(), schema, 5000, MIGRATIONS.slice(0, 3));
+    expect(await versions()).toEqual([1, 2, 3]);
+    const store = await openPostgresStore({ client: client(), schema });
+    expect(await versions()).toEqual([1, 2, 3, 4]);
+    const kept = await store.transaction((tx) => tx.memory("m-pinned"));
+    if (!kept || kept.status === "redacted") throw new Error("fixture memory missing");
+    expect(kept.revision.number).toBe(1);
+    const wide = { ...kept, revision: { ...kept.revision, number: 2147483648 } };
+    await store.transaction((tx) => tx.putMemory(wide));
+    expect(await store.transaction((tx) => tx.memory(kept.id))).toEqual(wide);
+  });
+
+  // Its contents after the upgrade are checked by "the golden schema-v1 fixture migrates to 4".
   test("the golden schema-v1 fixture restores at version 1 and takes writes once opened", async () => {
     await restoreFixture(schema);
     expect(await schemaVersion(client(), schema)).toBe(1);
@@ -365,7 +379,7 @@ describePostgres("postgres migrations (IMPLEMENTATION-PLAN §4.5)", () => {
          (6, 'm-empty', '[]')`,
     );
     const store = await openPostgresStore({ client: client(), schema });
-    expect(await versions()).toEqual([1, 2, 3]);
+    expect(await versions()).toEqual([1, 2, 3, 4]);
     expect(await store.pendingErasures({ limit: 10 })).toEqual([
       {
         seq: 4,
@@ -379,10 +393,10 @@ describePostgres("postgres migrations (IMPLEMENTATION-PLAN §4.5)", () => {
     expect(await store.pendingErasureCount()).toEqual({ work: 1, carriers: 2 });
   });
 
-  test("the golden schema-v1 fixture migrates to 3: its memories have no origin, and a copy written after is derived", async () => {
+  test("the golden schema-v1 fixture migrates to 4: its memories have no origin, and a copy written after is derived", async () => {
     await restoreFixture(schema);
     const store = await openPostgresStore({ client: client(), schema });
-    expect(await versions()).toEqual([1, 2, 3]);
+    expect(await versions()).toEqual([1, 2, 3, 4]);
     const expected = JSON.parse(readFileSync(FIXTURE_JSON, "utf8"));
     const contents = JSON.parse(JSON.stringify(await fixtureContents(store)));
     expect(contents).toEqual(expected);

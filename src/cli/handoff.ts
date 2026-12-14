@@ -105,19 +105,39 @@ const conflict = () =>
   new CliError("op-conflict", "checkpoint changed; inspect with relembra handoff resume");
 const missing = () => new CliError("not-found", "no pending handoff for this checkout and branch");
 
+function validSnapshot(value: Snapshot | null): boolean {
+  return (
+    value === null ||
+    (Number.isSafeInteger(value.files) &&
+      value.files >= 0 &&
+      (value.head === null ||
+        (typeof value.head === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value.head))) &&
+      typeof value.digest === "string" &&
+      /^[0-9a-f]{64}$/.test(value.digest))
+  );
+}
+
 function readCheckpoint(db: DatabaseSync, key: string): Checkpoint {
   const row = db.prepare("SELECT revision,body FROM active WHERE location=?").get(key);
   if (!row) throw missing();
   try {
-    const saved = JSON.parse(row["body"] as string) as Checkpoint;
+    const { revision, text, agent, savedAt, state, snapshot } = JSON.parse(
+      row["body"] as string,
+    ) as Checkpoint;
     if (
-      saved.revision === row["revision"] &&
-      typeof saved.text === "string" &&
-      typeof saved.agent === "string" &&
-      (saved.state === "claimed" || saved.state === "open") &&
-      (saved.snapshot === null || typeof saved.snapshot.digest === "string")
-    )
-      return saved;
+      typeof revision === "string" &&
+      revision === row["revision"] &&
+      typeof text === "string" &&
+      typeof agent === "string" &&
+      typeof savedAt === "string" &&
+      new Date(savedAt).toISOString() === savedAt &&
+      (state === "claimed" || state === "open") &&
+      validSnapshot(snapshot)
+    ) {
+      validateText(text);
+      validate(agent, 128);
+      return { revision, text, agent, savedAt, state, snapshot };
+    }
   } catch {
     // Parser diagnostics may include private checkpoint text.
   }

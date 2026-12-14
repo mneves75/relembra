@@ -21,6 +21,7 @@ import { integrationOpId } from "../ops.js";
 import type { Carrier } from "../ports.js";
 import {
   checkCarrier,
+  checkName,
   MAX_FIND_LIMIT,
   MAX_QUERY_LENGTH,
   type NoteProvenance,
@@ -47,7 +48,7 @@ export interface MemoryExtensionOptions<Context> {
    * conversations and tasks per storage, so two storages need two namespaces. It survives recovery
    * of the same storage; an independently writable copy gets a new one. It also names each
    * conversation's carrier (`<hostNamespace>/<conversationId>`), so it must pass the identifier
-   * rule within the carrier id's 512 bytes.
+   * rule in at most 495 UTF-8 bytes. Reserve 17 of the carrier's 512 bytes for the suffix.
    */
   readonly hostNamespace: string;
   /** The host's context, write scope and provenance for a conversation. */
@@ -91,6 +92,7 @@ export function createMemoryExtension<Context>(
   if (typeof hostNamespace !== "string" || hostNamespace === "") {
     throw new TypeError("a host namespace must be a non-empty string");
   }
+  checkName("carrier id", hostNamespace);
   // pi-durable's conversation ids are whole numbers: the longest one tried here bounds them all.
   checkCarrier(carrierFor(hostNamespace, Number.MAX_SAFE_INTEGER));
   const resolve = async (conversationId: ConversationId) => options.resolve(conversationId);

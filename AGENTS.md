@@ -20,6 +20,8 @@ TypeScript memory core for AI agents. Design: `docs/ARCHITECTURE.md`. Vocabulary
   (`docs/specs/bug-properties.md`). A change to a modeled state machine (MCP session, memory
   framing, lifecycle, erasure, transfer, WAL or migrations) reruns its TLA+ model and
   negative controls (`docs/specs/formal/README.md`).
+- Postgres schema 4 preserves the full positive safe-integer revision range. Test migrations
+  against old stores and rerun the PostgresMigration model and its unlocked control.
 - Work on a branch, never commit to `main`; merging is the owner's.
 
 ## Checks

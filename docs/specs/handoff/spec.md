@@ -38,8 +38,11 @@ second interruption. This coordinates checkpoint updates. It cannot lock a worki
 
 Session start reads only a presence signal. The reminder is constant text within the wake
 budget. No pending text enters the hook, memory export, search index or memory summaries.
-Explicit inspection hashes bounded Git status output and stats dirty paths. A failed
-snapshot yields unknown drift. A changed branch during inspection aborts the operation.
+Explicit inspection hashes bounded Git status output and stats dirty paths. An undecodable
+Git root or branch cannot identify a slot. A failed snapshot, including a status warning or a
+dirty path outside UTF-8, yields unknown drift. Resume and take require a complete saved
+checkpoint, including a timestamp and either a full snapshot or explicit null.
+A changed branch during inspection aborts the operation.
 
 Run `RELEMBRA_REQUIRE_BINARY=1 bun test test/cli/handoff.test.ts` to exercise the compiled
 CLI and MCP in temporary repositories. See the [CLI contract](../../CLI.md#relembra-handoff)

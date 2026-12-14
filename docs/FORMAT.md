@@ -1,6 +1,6 @@
 # relembra storage format
 
-Status: event formats 1 and 2, SQLite schema version 6, Postgres schema version 3. Release 1.0.0-beta.15.
+Status: event formats 1 and 2, SQLite schema version 6, Postgres schema version 4. Source version 1.0.0-beta.18.
 
 This document is the contract for what relembra stores. A reader that follows it needs no
 relembra code.
@@ -49,7 +49,7 @@ A memory was written.
 | `scope` | string | The host-defined key that names where the memory lives. |
 | `principalId` | string | The principal that wrote it, as the host's policy named it. |
 | `pinned` | boolean | Whether the memory was noted as pinned. |
-| `revision.number` | integer | The revision number, from 1. |
+| `revision.number` | integer | The revision number, from 1 through 9,007,199,254,740,991. |
 | `revision.text` | string | The memory: one line, at most 280 UTF-8 bytes. |
 | `revision.at` | integer | Epoch milliseconds from the writer's clock. Provenance only, never order. |
 | `revision.provenance.agent` | string | The agent that wrote it. |
@@ -597,7 +597,7 @@ A redaction deletes the memory's rows, so no term of its text stays (secure_dele
 | `version` | One row per applied migration. The highest is the file's schema version. |
 | `applied_at` | Epoch milliseconds when it was applied. |
 
-## Postgres layout (schema version 3)
+## Postgres layout (schema version 4)
 
 The Postgres store keeps the tables of SQLite's version 6, with the same columns and meanings, in
 one schema (default `relembra`), minus `wal_scrub`. Version 1 matches SQLite's version 4; version 2
@@ -605,8 +605,11 @@ adds `memories.origin` and the `memories_by_origin` index on `(origin::jsonb) ->
 as SQLite's version 5 does, plus `memories_by_sources`, a GIN index on `sources::jsonb`, so a
 redaction finds a memory's summaries and copies without scanning the table; version 3 adds
 `exposures` (with `exposures_by_memory`), `erasure_deliveries` and `erasure_pending`, as SQLite's
-version 6 does.
-Integers are `bigint` (`integer` for `revision_number`, `width`, the
+version 6 does. Version 4 widens `memories.revision_number` from `integer` to `bigint` so that
+every positive safe integer accepted in a JSONL import fits. The migration runs in the
+existing opening transaction. It may rewrite the table and rebuild indexes. SQLite and
+the event formats are unchanged.
+Integers are `bigint` (`integer` for `width`, the
 term counts and lengths), `pinned` is `boolean`, JSON columns are `text`, and `memories.position`
 is an identity column. Two things differ:
 

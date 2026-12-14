@@ -1,7 +1,7 @@
 import { afterEach, expect } from "bun:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
@@ -12,6 +12,7 @@ import {
   exportedText,
   git,
   ok,
+  posixCliTest,
   refused,
   type Sandbox,
   sandbox,
@@ -120,6 +121,36 @@ cliTest("the same scope never crosses branches, checkouts or detached HEAD", () 
   refused(box, resume, 2, "no-scope", { cwd: box.home, env: { RELEMBRA_SCOPE: box.scope } });
 });
 
+posixCliTest("a warning about an unreadable directory makes checkout drift unknown", () => {
+  start();
+  ok(box, [...save, text]);
+  expect(ok(box, resume).changed).toBe(false);
+  const dir = join(box.repo, "inaccessible");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "dirty"), "changed");
+  chmodSync(dir, 0o000);
+  try {
+    expect(ok(box, resume)).toMatchObject({ current: null, changed: null });
+  } finally {
+    chmodSync(dir, 0o700);
+  }
+  expect(ok(box, resume).changed).toBe(true);
+});
+
+if (process.platform === "linux") {
+  cliTest("a dirty filename outside UTF-8 makes the handoff comparison unavailable", () => {
+    start();
+    ok(box, [...save, text]);
+    writeFileSync(join(box.repo, "valid-�"), "changed");
+    expect(ok(box, resume).changed).toBe(true);
+    writeFileSync(
+      Buffer.concat([Buffer.from(join(box.repo, "invalid-")), Buffer.from([0xff])]),
+      "other",
+    );
+    expect(ok(box, resume)).toMatchObject({ current: null, changed: null });
+  });
+}
+
 cliTest("partial setup is recoverable and a damaged checkpoint never echoes raw bytes", () => {
   start();
   const dir = join(box.relembraHome, "handoffs");
@@ -136,6 +167,39 @@ cliTest("partial setup is recoverable and a damaged checkpoint never echoes raw 
   }
   expect(refused(box, resume, 3, "integrity").stdout).not.toContain("damaged-private-data");
   ok(box, ["handoff", "done", "--rev", saved.revision]);
+});
+
+cliTest("resume and take reject incomplete checkpoints without updating the revision", () => {
+  start();
+  const saved = ok(box, [...save, text]);
+  const db = new DatabaseSync(join(box.relembraHome, "handoffs", "active.db"));
+  try {
+    const row = db.prepare("SELECT body FROM active WHERE revision=?").get(saved.revision);
+    const original = JSON.parse(String(row?.["body"]));
+    const write = db.prepare("UPDATE active SET body=? WHERE revision=?");
+    for (const patch of [
+      { savedAt: undefined },
+      { savedAt: "yesterday" },
+      { snapshot: { digest: original.snapshot.digest } },
+      { snapshot: { ...original.snapshot, files: -1 } },
+      { snapshot: { ...original.snapshot, head: "truncated" } },
+      { snapshot: { ...original.snapshot, digest: "partial" } },
+    ]) {
+      write.run(JSON.stringify({ ...original, ...patch }), saved.revision);
+      refused(box, resume, 3, "integrity");
+      refused(box, ["handoff", "take", "--rev", saved.revision], 3, "integrity");
+    }
+    write.run(JSON.stringify({ ...original, snapshot: null }), saved.revision);
+    expect(ok(box, resume)).toMatchObject({
+      revision: saved.revision,
+      snapshot: null,
+      changed: null,
+    });
+    write.run(row?.["body"] as string, saved.revision);
+    expect(ok(box, resume)).toMatchObject({ revision: saved.revision, changed: false });
+  } finally {
+    db.close();
+  }
 });
 
 cliTest("two processes competing for the same revision have one winner", async () => {

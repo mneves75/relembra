@@ -13,7 +13,7 @@ import {
 } from "../../src/sqlite/windows-acl.js";
 import { storeLockName } from "../../src/sqlite/windows-security.js";
 import { CliError } from "../../src/workspace/errors.js";
-import { resolveScope, resolveScopes, storePath } from "../../src/workspace/scope.js";
+import { checkout, resolveScope, resolveScopes, storePath } from "../../src/workspace/scope.js";
 import { DIGITS, forAll, type Gen, LOWER, UPPER } from "./support.js";
 
 // Bug class: scope/remote normalization, authority fence & carrier bounds, Windows SDDL ACL
@@ -74,6 +74,9 @@ describe("scope-and-boundaries: CLI scope and remote normalization", () => {
       [
         "#!/bin/sh",
         'case "$*" in',
+        `  *"--show-toplevel"*) printf '%s\\n' "${fakeRepo}" ;;`,
+        `  *"symbolic-ref -q HEAD"*) /bin/cat "${fakeBin}/branch" ;;`,
+        `  *"status --porcelain=v2"*) /bin/cat "${fakeBin}/status" ;;`,
         `  *"remote get-url origin"*) IFS= read -r line < "${remoteFile}" && printf '%s\\n' "$line" ;;`,
         `  *"--git-common-dir"*) printf '%s\\n' "${join(fakeRepo, ".git")}" ;;`,
         "  *) exit 1 ;;",
@@ -89,6 +92,24 @@ describe("scope-and-boundaries: CLI scope and remote normalization", () => {
   });
 
   const posixTest = POSIX ? test : test.skip;
+
+  posixTest("Git checkout identity and dirty paths never substitute malformed UTF-8", async () => {
+    const tree = () => checkout({ PATH: fakeBin }, fakeRepo);
+    const branch = join(fakeBin, "branch");
+    const status = join(fakeBin, "status");
+    await forAll("git-checkout-encoding", 5, (rng) => {
+      const name = `tâche-${rng.word()}-�`;
+      const records = `# branch.oid (initial)\0# branch.head ${name}\0? ${name}`;
+      const bad = Buffer.from([rng.between(0xf5, 0xff)]);
+      writeFileSync(branch, `refs/heads/${name}\n`);
+      writeFileSync(status, `${records}\0`);
+      expect(tree().snapshot().files).toBe(1);
+      writeFileSync(status, Buffer.concat([Buffer.from(records), bad, Buffer.from([0])]));
+      expect(() => tree().snapshot()).toThrow(CliError);
+      writeFileSync(branch, Buffer.concat([Buffer.from("refs/heads/test-"), bad]));
+      expect(tree).toThrow(CliError);
+    });
+  });
 
   posixTest(
     "resolveScope normalizes equivalent SCP, HTTPS, and SSH origin URLs identically regardless of host case, user@, default port, or .git",

@@ -111,7 +111,9 @@ describe("pi-durable integration", () => {
     const relembra = openRelembra();
     expect(() => extensionFor(relembra, "")).toThrow(TypeError);
     expect(() => extensionFor(relembra, 7 as unknown as string)).toThrow(TypeError);
-    // Positive control.
+    expect(() => extensionFor(relembra, "   ")).toThrow();
+    expect(extensionFor(relembra, `${"é".repeat(247)}a`).name).toBe("relembra");
+    expect(() => extensionFor(relembra, "é".repeat(248))).toThrow();
     expect(extensionFor(relembra, "h").name).toBe("relembra");
   });
 

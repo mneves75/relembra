@@ -181,7 +181,7 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
           await unindexMemory(handle, s, memory.id);
           const [row] = await handle.query<{ position: unknown }>(
             `INSERT INTO ${s}.memories (${MEMORY_COLUMNS})
-             VALUES ($1::text, $2::text, $3::bigint, $4::boolean, $5::bigint, $6::integer, $7::text,
+             VALUES ($1::text, $2::text, $3::bigint, $4::boolean, $5::bigint, $6::bigint, $7::text,
                      $8::bigint, $9::text, $10::text, $11::text, $12::text, $13::text)
              ON CONFLICT (id) DO UPDATE SET
                scope = excluded.scope,
@@ -460,7 +460,7 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
              AND id IN (SELECT pg_catalog.jsonb_array_elements_text($2::text::jsonb))
              AND (pg_catalog.char_length(id) = 0 OR pg_catalog.octet_length(id) > 128
                OR pg_catalog.char_length(scope) = 0 OR pg_catalog.octet_length(scope) > 256
-               OR revision_number < 1
+               OR revision_number < 1 OR revision_number > 9007199254740991
                OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)
            LIMIT 1`,
           [scopesJson, JSON.stringify(scored.map((hit) => hit.memoryId))],
@@ -496,7 +496,7 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
              AND sources IS NOT NULL
              AND (pg_catalog.char_length(id) = 0 OR pg_catalog.octet_length(id) > 128
                OR pg_catalog.char_length(scope) = 0 OR pg_catalog.octet_length(scope) > 256
-               OR revision_number < 1
+               OR revision_number < 1 OR revision_number > 9007199254740991
                OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)
            LIMIT 1`,
           [scopesJson],
@@ -518,7 +518,7 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
              AND status = 'live'
              AND (pg_catalog.char_length(id) = 0 OR pg_catalog.octet_length(id) > 128
                OR pg_catalog.char_length(scope) = 0 OR pg_catalog.octet_length(scope) > 256
-               OR revision_number < 1
+               OR revision_number < 1 OR revision_number > 9007199254740991
                OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)
            LIMIT 1`,
           [scopesJson],

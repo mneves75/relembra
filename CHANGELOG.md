@@ -5,6 +5,14 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0-beta.18] - 2026-12-14
+
+- Preserve portable revision numbers above 2,147,483,647 on Postgres. Schema 4 widens
+  the column on first open. Stop older writers and allow time for a table rewrite.
+- Refuse incomplete handoff checkpoints without claiming them. Reject Git identities
+  with invalid UTF-8 and report unknown drift for undecodable dirty paths or Git status warnings.
+- Keep segmented controls readable while changing language or selecting a different project.
+- Reject blank pi-durable host namespaces and document the 495-byte maximum.
 - Continue pending work across agents with worktree-local checkpoints in the CLI and
   stdio MCP server. Session start signals pending work without injecting its contents.
 - Add atomic `supersede` to the local MCP server and expose `resolveGitScope` from `relembra/git`.
