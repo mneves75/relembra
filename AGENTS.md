@@ -86,6 +86,9 @@ attempts and logs too. `--check` accepts only raw nearest-rank warm find p95 <=5
 runtimes, pinned corpus/sampling, stable clean identity, deterministic rebuild and read integrity.
 Cold latency is diagnostic. See [docs/RELEASE.md](docs/RELEASE.md) for paths and delivery checks.
 Publication runs through `scripts/deploy.sh hmo|prd` ([docs/RELEASE.md](docs/RELEASE.md#publication)).
+For a publication candidate, leave the version tag free until `prd` creates it. An existing
+source tag blocks `hmo`. Preserve it and use a new version. Include upgrade steps since
+the last public release in the new changelog entry because only that entry becomes release notes.
 
 Commit release eval reports only when preparing a release. The gate and strict benchmark must
 name the same committed candidate. If report-only commits follow, compare every relevant input

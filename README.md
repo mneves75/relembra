@@ -25,7 +25,7 @@ and storage (an adapter). relembra enforces the rules:
 - **Measured.** An evaluation harness with leak, scope, retrieval and wake-coverage gates, plus
   controls that must fail. Results: [docs/eval/](docs/eval/).
 
-Source version: 1.0.0-beta.18, a beta ([changelog](CHANGELOG.md),
+Source version: 1.0.0-beta.19, a beta ([changelog](CHANGELOG.md),
 [releases](https://github.com/mneves75/relembra/releases)). Release procedure:
 [docs/RELEASE.md](docs/RELEASE.md).
 Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -33,9 +33,11 @@ Vocabulary: [GLOSSARY.md](GLOSSARY.md).
 
 ## Library
 
-Requires Node 24.16 or later in 24 (or 26.1 or later), or Bun 1.4 or later. The beta is on npm under the `beta` tag:
+Requires Node 24.16 or later in 24 (or 26.1 or later), or Bun 1.4 or later. The published
+beta can lag behind the source version. Check the npm channel before installing.
 
 ```sh
+npm view relembra@beta version
 npm install relembra@beta    # or: bun add relembra@beta
 ```
 
@@ -68,7 +70,7 @@ Export, import and OptMem import: [docs/FORMAT.md](docs/FORMAT.md).
 
 ### Postgres
 
-**Upgrading to beta.18.** Stop older clients first. The first open migrates schema 3
+**Upgrading from beta.15 or another schema 3 release.** Stop older clients first. The first open migrates schema 3
 to [schema 4](docs/FORMAT.md#postgres-layout-schema-version-4) to store the full portable
 revision range. Budget time and disk space for a rewrite of the memories table under
 an exclusive lock. Earlier clients refuse the upgraded schema. Back up before upgrading.
@@ -251,7 +253,7 @@ has a checksum and no attestation.
 
 Before replacing an installed executable, retain a backup and its hash. Verify installed bytes
 against the release checksum and export metadata from a disposable store
-(`relembra: "1.0.0-beta.18"`); `relembra --version` prints the version the binary was built as. The [release procedure](docs/RELEASE.md) covers isolated checks and
+(`relembra: "1.0.0-beta.19"`); `relembra --version` prints the version the binary was built as. The [release procedure](docs/RELEASE.md) covers isolated checks and
 rollback without opening a live memory store. After verification, `relembra init` prints the
 session hook and `relembra mcp-config` prints MCP client config JSON; `relembra doctor` inspects
 runtime, fenced git discovery, scope resolution, MCP defaults and read-only SQLite diagnostics.
@@ -281,6 +283,7 @@ relembra handoff done --rev "$revision_from_take"
 ```
 
 The session-start hook signals pending work. Only an explicit resume or take reads the details.
+If the branch changes during inspection, check the current branch and resume there before retrying.
 See [checkpoint limits and drift detection](docs/CLI.md#relembra-handoff).
 
 ## MCP
