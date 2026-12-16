@@ -92,6 +92,8 @@ export async function readIndex(
      FROM ${s}.term_scopes WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))`,
     [JSON.stringify(scopes)],
   );
+  const uniqueExact = [...new Set(terms.map((t) => t.exact))];
+  const uniqueStem = [...new Set(terms.map((t) => t.stem))];
   const rows = await q.query<PostingRow>(
     `SELECT p.form, p.term, p.position, p.count_all, p.count_kept,
             d.memory_id, d.seq, d.length_all, d.length_kept
@@ -99,12 +101,20 @@ export async function readIndex(
      WHERE p.scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
        AND ((p.form = ${EXACT} AND p.term IN (SELECT pg_catalog.jsonb_array_elements_text($2::text::jsonb)))
          OR (p.form = ${STEM} AND p.term IN (SELECT pg_catalog.jsonb_array_elements_text($3::text::jsonb))))`,
-    [
-      JSON.stringify(scopes),
-      JSON.stringify(terms.map((t) => t.exact)),
-      JSON.stringify(terms.map((t) => t.stem)),
-    ],
+    [JSON.stringify(scopes), JSON.stringify(uniqueExact), JSON.stringify(uniqueStem)],
   );
+  const exactMap = new Map<string, number[]>();
+  const stemMap = new Map<string, number[]>();
+  for (let i = 0; i < terms.length; i++) {
+    const term = terms[i];
+    if (term === undefined) continue;
+    const eg = exactMap.get(term.exact);
+    if (eg === undefined) exactMap.set(term.exact, [i]);
+    else eg.push(i);
+    const sg = stemMap.get(term.stem);
+    if (sg === undefined) stemMap.set(term.stem, [i]);
+    else sg.push(i);
+  }
   const postings = new Map<string, Posting>();
   for (const row of rows) {
     const key = String(row.position);
@@ -123,10 +133,11 @@ export async function readIndex(
     const counts: TermCounts = { all: Number(row.count_all), kept: Number(row.count_kept) };
     const form = Number(row.form);
     // Two query terms can share a stem, and one term's exact form can be another's stem.
-    terms.forEach((term, i) => {
-      if (form === EXACT && term.exact === row.term) posting.exact[i] = counts;
-      if (form === STEM && term.stem === row.term) posting.stem[i] = counts;
-    });
+    const indices = (form === EXACT ? exactMap : stemMap).get(row.term);
+    if (indices !== undefined) {
+      const dest = form === EXACT ? posting.exact : posting.stem;
+      for (const i of indices) dest[i] = counts;
+    }
   }
   return {
     memories: Number(statistics?.memories ?? 0),

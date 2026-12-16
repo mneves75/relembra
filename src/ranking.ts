@@ -95,7 +95,14 @@ function stem(token: string): string {
   if (token.endsWith("res") || token.endsWith("ses") || token.endsWith("zes")) {
     return token.slice(0, -2);
   }
-  if (token.endsWith("s") && !/(ss|us|is)$/.test(token)) return token.slice(0, -1);
+  if (
+    token.endsWith("s") &&
+    !token.endsWith("ss") &&
+    !token.endsWith("us") &&
+    !token.endsWith("is")
+  ) {
+    return token.slice(0, -1);
+  }
   return token;
 }
 
