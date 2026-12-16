@@ -7,6 +7,10 @@ those files cannot say: the mistake, the dead end, the thing that turned out to 
 
 ## 2026-12-15: publication candidates
 
+- Keep Git discovery out of open-stdin timing checks. Two Git subprocesses can together
+  exceed the three-second assertion before stdin is read. Supplying the sandbox's scope
+  leaves the original deadline and the oversized-input, stalled-input and valid-write
+  controls intact. Tests for Git discovery still run with no explicit scope.
 - A source tag can exist without a GitHub release or an npm version. Compare the last
   published release and the npm beta channel when collecting upgrade instructions.
   Creating the candidate tag at merge time prevents the publisher from preparing it.

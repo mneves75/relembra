@@ -285,7 +285,8 @@ export function runStdinOpen(
     const [command, argv] = launch(args);
     const child = spawn(command, argv, {
       cwd: box.repo,
-      env: sandboxEnv(box),
+      // Time the open pipe without first waiting for two Git scope probes.
+      env: sandboxEnv(box, { RELEMBRA_SCOPE: box.scope }),
       stdio: ["pipe", "pipe", "pipe"],
     });
     let stdout = "";
