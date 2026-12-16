@@ -447,6 +447,10 @@ prd() {
     process.stdout.write(problems.join(" "));
   ' "$plan" 2>/dev/null) || refuse "cannot read $plan/plan.json's assets"
   [ -z "$changed" ] || refuse "assets changed since hmo: $changed; redo hmo"
+  local expected_dist_tag
+  expected_dist_tag=$(node scripts/stage-release.ts "$tag" "$plan" | sed -n 's/^dist-tag=//p') ||
+    refuse "release.yml would refuse this archive"
+  [ -n "$expected_dist_tag" ] || refuse "stage-release did not report the archive's dist-tag"
   # The gate record again: a waiver may have expired since hmo, or the record may have changed.
   gate_check
   if [ "$gate_verdict" != "$(json "$plan/plan.json" verdict)" ] ||
@@ -557,11 +561,10 @@ prd() {
   staged_sha1=$(printf '%s\n' "$log" | sed -n 's/.*npm notice shasum: \([0-9a-f]\{40\}\).*/\1/p' | head -n 1)
   [ -n "$stage_id" ] && [ -n "$staged_sha1" ] && [ -n "$dist_tag" ] ||
     refuse "release.yml run $release_run: no stage id, dist-tag or shasum in its log"
-  if [ "$prerelease" = 1 ] && [ "$dist_tag" = latest ]; then
-    refuse "prerelease $version was staged under latest; reject it: npm stage reject $stage_id"
-  fi
-  if [ "$prerelease" = 0 ] && [ "$dist_tag" != latest ]; then
-    refuse "stable release $version was staged under $dist_tag, not latest; reject it: npm stage reject $stage_id"
+  if [ "$dist_tag" != "$expected_dist_tag" ]; then
+    local kind="stable release"
+    [ "$prerelease" = 0 ] || kind=prerelease
+    refuse "$kind $version was staged under $dist_tag, not $expected_dist_tag; reject it: npm stage reject $stage_id"
   fi
   archive_sha1=$(sha1_of "$plan/relembra-$version.tgz")
   [ "$staged_sha1" = "$archive_sha1" ] ||
