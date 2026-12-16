@@ -41,7 +41,7 @@ describe("SQLite scope cache and batch-fetcher equivalence", () => {
     await forAll("sqlite-scope-cache-parity", 10, async (rng) => {
       const dir = mkdtempSync(join(tmpdir(), "rlm-prop-cache-"));
       try {
-        const dbPath = join(dir, "store.db");
+        const dbPath = join(dir, "store", "store.db");
         let frozenNow = 1_700_000_000_000;
         const stepClock = { now: () => frozenNow };
 
@@ -213,7 +213,7 @@ describe("SQLite scope cache and batch-fetcher equivalence", () => {
     await forAll("sqlite-cache-corrupt-detection", 8, async (rng) => {
       const dir = mkdtempSync(join(tmpdir(), "rlm-prop-corrupt-"));
       try {
-        const dbPath = join(dir, "store.db");
+        const dbPath = join(dir, "store", "store.db");
         const store = await openSqliteStore({ path: dbPath });
         try {
           const relembra = createRelembra({ store, policy: () => owner });

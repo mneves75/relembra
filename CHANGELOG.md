@@ -28,7 +28,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
   scoring and validation behavior (`src/sqlite/index.ts`, `src/sqlite/term-index.ts`,
   `src/ranking.ts`).
 - Optimize Postgres term-index reads (`src/postgres/term-index.ts`) and build a minified
-  landing-page stylesheet (`site/assets/site.min.css`), removing five unused font files
+  landing-page stylesheet (`site/assets/site.min.css`), removing four unused font files
   and their license text from `site/assets/fonts/`.
 
 ### Fixed
@@ -42,7 +42,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 - Formalize M11 `Handoff.tla` (`docs/specs/formal/Handoff.tla`) alongside negative
   controls (`Handoff-no-cas.cfg`, `Handoff-corrupt-claim.cfg`) verified with EveryState
-  `0.4.9`, and add mutation-verified SQLite scope-cache and handoff properties in
+  `0.4.12`, and add mutation-verified SQLite scope-cache and handoff properties in
   `test/properties/sqlite-cache.test.ts` and `test/properties/handoff.test.ts`
   (`docs/specs/bug-properties.md`).
 - Update Biome and GitHub Actions dependencies and parallelize test/site build scripts for

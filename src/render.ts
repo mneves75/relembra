@@ -198,7 +198,8 @@ export function wakeOrder(memories: readonly Memory[]): Memory[] {
     else recent.push(memory);
   }
   summaries.sort((a, b) => TRUST_RANK[trustOf(b)] - TRUST_RANK[trustOf(a)] || newestFirst(a, b));
-  pinned.push(...trustedFirst([...recent, ...summaries, ...coveredMemories]));
+  const tail = trustedFirst(recent.concat(summaries, coveredMemories));
+  for (const memory of tail) pinned.push(memory);
   return pinned;
 }
 
