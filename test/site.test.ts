@@ -20,7 +20,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { runInNewContext } from "node:vm";
-import { buildSiteBundle, buildSiteScript } from "../scripts/site/build.js";
+import { buildSiteBundle, buildSiteCss, buildSiteScript } from "../scripts/site/build.js";
 import { createHash as siteCreateHash } from "../scripts/site/crypto.js";
 import { isDeepStrictEqual as siteDeepEqual } from "../scripts/site/util.js";
 
@@ -132,6 +132,15 @@ describe("site: the browser bundle", () => {
     // the IIFE's own directive), then the IIFE; no module syntax
     expect(fresh).toMatch(/^\/\*[^\n]*\*\/\n"use strict";\(\(\)=>\{(?!"use strict")/);
     expect(fresh).not.toMatch(/(^|[;}])\s*(import|export)\b/m);
+  });
+
+  test("site/assets/site.min.css is a fresh minified build of site.css (run `bun run build:site`)", async () => {
+    const committed = readFileSync(join(site, "assets", "site.min.css"), "utf8");
+    const fresh = await buildSiteCss();
+    expect(committed === fresh).toBe(true);
+    expect(html).toContain('<link rel="stylesheet" href="assets/site.min.css">');
+    expect(html).not.toContain('href="assets/site.css"');
+    expect(fresh).toMatch(/url\(["']?fonts\/instrument-display\.woff2["']?\)/);
   });
 
   test("runs the library with browser globals only", async () => {
@@ -924,7 +933,7 @@ describe("site: first-load bytes", () => {
       "assets/favicon.svg",
       "assets/fonts/instrument-display.woff2",
       "assets/relembra.js",
-      "assets/site.css",
+      "assets/site.min.css",
       "assets/site.min.js",
       "index.html",
     ]);

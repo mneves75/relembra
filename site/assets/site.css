@@ -53,6 +53,7 @@ html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   scrollbar-color: var(--line) var(--ground);
+  scrollbar-gutter: stable;
   accent-color: var(--signal);
   caret-color: var(--signal);
 }
@@ -1245,10 +1246,25 @@ html[lang="en"] :is(.bar, .inst__acts) .btn > [lang="pt-BR"] {
   }
 }
 .faq__list {
-  border-block-end: 1px solid var(--line);
+  position: relative;
+  padding-block-end: 17.5rem;
+}
+.faq__list::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  block-size: 16.5rem;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  pointer-events: none;
+  z-index: 0;
 }
 .qa {
   border-block-start: 1px solid var(--line);
+}
+.qa:last-of-type {
+  border-block-end: 1px solid var(--line);
 }
 .qa summary {
   position: relative;
@@ -1276,6 +1292,9 @@ html[lang="en"] :is(.bar, .inst__acts) .btn > [lang="pt-BR"] {
     linear-gradient(var(--ink-2), var(--ink-2)) 50% 50% / 14px 1px no-repeat,
     linear-gradient(var(--ink-2), var(--ink-2)) 50% 50% / 1px 14px no-repeat;
 }
+.qa[open] summary {
+  color: var(--signal);
+}
 .qa[open] summary::after {
   background: linear-gradient(var(--ink), var(--ink)) 50% 50% / 14px 1px no-repeat;
 }
@@ -1286,9 +1305,29 @@ html[lang="en"] :is(.bar, .inst__acts) .btn > [lang="pt-BR"] {
   text-underline-offset: 0.22em;
 }
 .qa p {
-  padding-block-end: 18px;
-  max-inline-size: 65ch;
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  z-index: 1;
+  block-size: 16.5rem;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  margin: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raised);
+  max-inline-size: none;
   color: var(--ink-2);
+}
+@media (min-width: 640px) {
+  .faq__list {
+    padding-block-end: 11.5rem;
+  }
+  .faq__list::after,
+  .qa p {
+    block-size: 10.5rem;
+  }
 }
 
 .foot {
@@ -1396,7 +1435,7 @@ html[lang="en"] :is(.bar, .inst__acts) .btn > [lang="pt-BR"] {
 }
 #perguntas {
   content-visibility: auto;
-  contain-intrinsic-size: auto none auto 28.5rem;
+  contain-intrinsic-size: auto none auto 46rem;
 }
 .foot {
   content-visibility: auto;
@@ -1412,7 +1451,7 @@ html[lang="en"] :is(.bar, .inst__acts) .btn > [lang="pt-BR"] {
     contain-intrinsic-size: auto none auto 59.9rem;
   }
   #perguntas {
-    contain-intrinsic-size: auto none auto 25.1rem;
+    contain-intrinsic-size: auto none auto 36.6rem;
   }
   .foot {
     contain-intrinsic-size: auto none auto 5.2rem;

@@ -10,7 +10,7 @@
 <title>relembra: seu agente de IA com memória</title>
 <meta name="description" content="relembra é a memória que todos os seus agentes de IA leem ao começar a sessão: um fato por linha, separado por projeto, apagável de verdade e medido. Código MIT, zero dependências.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="assets/site.css">
+<link rel="stylesheet" href="assets/site.min.css">
 <script>(function(){var d=document.documentElement,l=null;try{l=localStorage.getItem("relembra-lang")}catch(e){}try{var q=new URLSearchParams(location.search).get("lang");if(q==="en"||q==="pt-BR")l=q}catch(e){}if(l!=="en"&&l!=="pt-BR"){l=/^pt\b/i.test(navigator.language||"")?"pt-BR":"en"}d.lang=l;var c=navigator.connection;if(c&&(c.saveData||/^(slow-2g|2g|3g)$/.test(c.effectiveType)))d.classList.add("system-type")})();</script>
 <script defer src="assets/relembra.js"></script>
 <script defer src="assets/site.min.js"></script>
@@ -258,7 +258,7 @@ relembra doctor</code></pre>
         <div class="facts__row"><dt><span lang="pt-BR">Memória</span><span lang="en">Memory</span></dt><dd><span lang="pt-BR">Uma linha de até 280 bytes UTF-8 com proveniência: agente, harness, modelo, host, fonte, confiança e op id. A guarda tem 10 regras e nunca repete o texto recusado.</span><span lang="en">One line, at most 280 UTF-8 bytes, with provenance: agent, harness, model, host, source, trust and op id. The guard has 10 rules and never echoes refused text.</span></dd></div>
         <div class="facts__row"><dt><span lang="pt-BR">Biblioteca</span><span lang="en">Library</span></dt><dd><span lang="pt-BR"><code>note</code>, <code>find</code>, <code>wake</code>, <code>brief</code>, <code>recall</code>, <code>zoom</code> em TypeScript; retirar, tarjar, superar e promover com prévia; <code>sliceUtf8</code> e <code>exportJsonlPage</code> com cursor opaco; retenção por escopo e <code>deliverErasures</code> para os portadores.</span><span lang="en"><code>note</code>, <code>find</code>, <code>wake</code>, <code>brief</code>, <code>recall</code>, <code>zoom</code> in TypeScript; retract, redact, supersede and promote with preview; <code>sliceUtf8</code> and cursor-paged <code>exportJsonlPage</code>; per-scope retention and <code>deliverErasures</code> for carriers.</span></dd></div>
         <div class="facts__row"><dt><span lang="pt-BR">Repetição</span><span lang="en">Retries</span></dt><dd><span lang="pt-BR">Repetir uma escrita com o mesmo op id devolve o resultado gravado; o mesmo op id com outro texto é recusado (<code>OpConflictError</code>).</span><span lang="en">Retrying a write with the same op id returns the recorded result; the same op id with other text is refused (<code>OpConflictError</code>).</span></dd></div>
-        <div class="facts__row"><dt><span lang="pt-BR">Dependências</span><span lang="en">Dependencies</span></dt><dd><span lang="pt-BR">Zero em runtime além do Node 24.16+ (na linha 24) ou 26.1+, ou do Bun 1.4+; a loja padrão usa o <code>node:sqlite</code> que já vem no runtime; integração opcional com pi-durable 1.5.2.</span><span lang="en">None at runtime beyond Node 24.16+ (in 24) or 26.1+, or Bun 1.4+; the default store uses the <code>node:sqlite</code> your runtime ships; optional integration with pi-durable 1.5.2.</span></dd></div>
+        <div class="facts__row"><dt><span lang="pt-BR">Dependências</span><span lang="en">Dependencies</span></dt><dd><span lang="pt-BR">Zero em runtime além do Node 24.16+ (na linha 24) ou 26.1+, ou do Bun 1.4+; a loja padrão usa o <code>node:sqlite</code> que já vem no runtime; integração opcional com pi-durable 1.10.0.</span><span lang="en">None at runtime beyond Node 24.16+ (in 24) or 26.1+, or Bun 1.4+; the default store uses the <code>node:sqlite</code> your runtime ships; optional integration with pi-durable 1.10.0.</span></dd></div>
         <div class="facts__row"><dt><span lang="pt-BR">Lojas</span><span lang="en">Stores</span></dt><dd><span lang="pt-BR">SQLite em WAL com <code>synchronous=FULL</code> numa máquina (inclui <code>backup</code> atômico via <code>VACUUM INTO</code> e limpeza cooperativa do WAL); o seu cliente Postgres em várias, sem driver instalado; em memória, com a suíte de conformidade que as duas passam.</span><span lang="en">SQLite in WAL with <code>synchronous=FULL</code> on one machine (including atomic <code>VACUUM INTO</code> backup and cooperative WAL scrub); your own Postgres client across many, no driver installed; in-memory, with the conformance suite both pass.</span></dd></div>
         <div class="facts__row"><dt>CLI</dt><dd><span lang="pt-BR">Um binário só, feito com Bun; inclui <code>export</code> paginado, <code>doctor</code>, <code>mcp-config</code> e gancho para Claude Code e Codex.</span><span lang="en">One binary, built with Bun; ships paged <code>export</code>, <code>doctor</code>, <code>mcp-config</code> and the session-start hook for Claude Code and Codex.</span></dd></div>
         <div class="facts__row"><dt>MCP</dt><dd><span lang="pt-BR"><code>relembra mcp</code> em stdio, revisão 2026-07-28 (e de 2025-11-25 a 2024-11-05 via <code>initialize</code>), com <code>note</code>, <code>find</code>, <code>brief</code>, <code>wake</code> e <code>retract</code>. Escopo e principal vêm do ambiente, nunca de um argumento do modelo.</span><span lang="en"><code>relembra mcp</code> over stdio, revision 2026-07-28 (and 2025-11-25 back to 2024-11-05 through <code>initialize</code>): <code>note</code>, <code>find</code>, <code>brief</code>, <code>wake</code>, <code>retract</code>. Scope and principal come from the environment, never from a model's argument.</span></dd></div>
@@ -281,31 +281,31 @@ relembra doctor</code></pre>
   <div class="wrap faq">
     <h2 class="sec__title" id="faq-title"><span lang="pt-BR">Perguntas justas</span><span lang="en">Fair questions</span></h2>
     <div class="faq__list">
-      <details class="qa">
+      <details class="qa" name="faq" open>
         <summary><span lang="pt-BR">Precisa de servidor rodando?</span><span lang="en">Do I need a server running?</span></summary>
         <p><span lang="pt-BR">Não. A CLI abre um arquivo SQLite, responde e sai. Sem daemon, sem porta aberta, sem conta na nuvem. Quer dividir entre máquinas? Aí você liga o Postgres que já tem.</span><span lang="en">No. The CLI opens a SQLite file, answers, and exits. No daemon, no open port, no cloud account. Want to share across machines? Point it at the Postgres you already run.</span></p>
       </details>
-      <details class="qa">
+      <details class="qa" name="faq">
         <summary><span lang="pt-BR">Meus dados vão pra algum lugar?</span><span lang="en">Does my data go anywhere?</span></summary>
         <p><span lang="pt-BR">Na CLI, ficam num arquivo na sua máquina, com permissão 0600. O relembra não faz chamada de rede. O que chega no modelo é o wake que você ligou no gancho, e só ele.</span><span lang="en">With the CLI, they stay in one file on your machine, mode 0600. relembra makes no network calls. What reaches the model is the wake you wired into the hook. Nothing else.</span></p>
       </details>
-      <details class="qa">
+      <details class="qa" name="faq">
         <summary><span lang="pt-BR">E se o agente anotar besteira?</span><span lang="en">What if the agent writes garbage?</span></summary>
         <p><span lang="pt-BR">Acontece. Por isso toda memória diz quem escreveu e o quanto confiar: owner, agent ou untrusted. O que o agente escreve entra como agent, no máximo, e chega no modelo como evidência com nome e data, não como ordem. Errou? Você supera com a versão certa ou <a href="#apagar">retira</a>.</span><span lang="en">It will. So every memory carries who wrote it and how far to trust it: owner, agent or untrusted. Agent writes cap at agent, and they reach the model as attributed evidence, not instructions. Wrong? Supersede it or <a href="#apagar">retract it</a>.</span></p>
       </details>
-      <details class="qa">
+      <details class="qa" name="faq">
         <summary><span lang="pt-BR">Colei uma senha sem querer. E agora?</span><span lang="en">I pasted a password. Now what?</span></summary>
         <p><span lang="pt-BR">Provavelmente a guarda nem deixou entrar: ela recusa os formatos de credencial conhecidos. Se algo sensível entrou, <a href="#apagar">tarje</a>. O texto vira lápide, nos resumos também, e o WAL é limpo. <a href="#teste">Testa lá em cima</a>.</span><span lang="en">The guard most likely refused it: it blocks known credential shapes. If something sensitive got in, <a href="#apagar">redact it</a>. The text becomes a tombstone, summaries included, and the WAL gets scrubbed. <a href="#teste">Try it above</a>.</span></p>
       </details>
-      <details class="qa">
+      <details class="qa" name="faq">
         <summary><span lang="pt-BR">Funciona com qual agente?</span><span lang="en">Which agents does it work with?</span></summary>
         <p><span lang="pt-BR">Com qualquer um que rode um gancho de início de sessão (Claude Code e Codex estão documentados), que fale MCP, ou que rode o seu código TypeScript no Node ou no Bun.</span><span lang="en">Anything that runs a session-start hook (Claude Code and Codex are documented), speaks MCP, or runs your TypeScript on Node or Bun.</span></p>
       </details>
-      <details class="qa">
+      <details class="qa" name="faq">
         <summary><span lang="pt-BR">Por que não usa embeddings?</span><span lang="en">Why no embeddings?</span></summary>
         <p><span lang="pt-BR">Porque ainda não precisou. A busca é BM25 com um tokenizador próprio de português e inglês, e o <a href="#medido">eval</a> mede se ela acha o que os agentes perguntam. Embeddings só entram no dia em que o eval mostrar a busca lexical falhando.</span><span lang="en">Because it hasn't needed them. Search is BM25 with its own Portuguese and English tokenizer, and the <a href="#medido">eval</a> measures whether it finds what agents ask. Embeddings come in the day the eval shows lexical search failing. Not before.</span></p>
       </details>
-      <details class="qa">
+      <details class="qa" name="faq">
         <summary><span lang="pt-BR">Dá pra usar hoje?</span><span lang="en">Can I use it today?</span></summary>
         <p><span lang="pt-BR">Dá. É a versão 1.0.0-beta.19, pública, licença MIT. A biblioteca tá no npm (<code>npm i relembra@beta</code>) e o CLI vem na release do GitHub: macOS arm64, Linux e Windows, em x64 e arm64. Beta quer dizer o seguinte: a API ainda pode mudar antes da 1.0. Se mudar, tá no CHANGELOG, com o caminho da migração. <a href="#instalar">Instalar</a>.</span><span lang="en">Yes. Version 1.0.0-beta.19, public, MIT. The library is on npm (<code>npm i relembra@beta</code>). The CLI ships on the GitHub release: macOS arm64, plus Linux and Windows on x64 and arm64. Beta means the API can still change before 1.0. If it does, the changelog tells you how to migrate. <a href="#instalar">Install</a>.</span></p>
       </details>
