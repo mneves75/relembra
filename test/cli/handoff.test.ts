@@ -189,7 +189,19 @@ cliTest("resume and take reject incomplete checkpoints without updating the revi
       refused(box, resume, 3, "integrity");
       refused(box, ["handoff", "take", "--rev", saved.revision], 3, "integrity");
     }
-    write.run(JSON.stringify({ ...original, snapshot: null }), saved.revision);
+    const replace = db.prepare("UPDATE active SET revision=?, body=?");
+    for (const revision of [
+      "truncated",
+      `${saved.revision.slice(0, 14)}5${saved.revision.slice(15)}`,
+      `${saved.revision.slice(0, 19)}0${saved.revision.slice(20)}`,
+    ]) {
+      const body = JSON.stringify({ ...original, revision });
+      replace.run(revision, body);
+      refused(box, resume, 3, "integrity");
+      refused(box, ["handoff", "take", "--rev", revision], 3, "integrity");
+      expect(db.prepare("SELECT revision,body FROM active").get()).toEqual({ revision, body });
+    }
+    replace.run(saved.revision, JSON.stringify({ ...original, snapshot: null }));
     expect(ok(box, resume)).toMatchObject({
       revision: saved.revision,
       snapshot: null,
