@@ -5,6 +5,49 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0-beta.20] - 2026-12-16
+
+### Upgrading from beta.15
+
+- Back up Postgres and stop older clients before opening the store. Schema 4 widens
+  revision numbers and can rewrite the memories table under an exclusive lock. Allow
+  time and disk space for the rewrite. Older clients refuse the new schema.
+- If you use the optional `@earendil-works/pi-durable` peer, install exactly `1.10.0`.
+  Use a nonblank host namespace of at most 495 UTF-8 bytes.
+- The changes since beta.15 include local CLI and MCP handoffs, atomic MCP `supersede`,
+  Git scope resolution, fixes for fragmented MCP input, lower rendering overhead,
+  SQLite/Postgres read-path optimizations, and formal verification of `Handoff.tla`.
+  See the beta.16 through beta.19 entries below for details.
+
+### Performance
+
+- Add lazy per-connection prepared-statement caching (`lazyStmt`), bounded batch position
+  fetching (`createPosBatchFetcher`), handle-local `scopeCache` keyed by `data_version`
+  and `localWriteGen`, and reusable typed-array scratch buffers for BM25 term scoring in
+  the SQLite store, cutting warm `wake` and `brief` read overhead while preserving identical
+  scoring and validation behavior (`src/sqlite/index.ts`, `src/sqlite/term-index.ts`,
+  `src/ranking.ts`).
+- Optimize Postgres term-index reads (`src/postgres/term-index.ts`) and build a minified
+  landing-page stylesheet (`site/assets/site.min.css`), removing five unused font files
+  and their license text from `site/assets/fonts/`.
+
+### Fixed
+
+- Validate stored checkpoint rows with `readCheckpoint` before `handoff save --rev`
+  modifies a row so corrupt checkpoints fail closed without being overwritten
+  (`src/cli/handoff.ts`), and eliminate FAQ accordion layout shifts on the landing page
+  using fixed answer-stage geometry and `scrollbar-gutter: stable`.
+
+### Verification & CI
+
+- Formalize M11 `Handoff.tla` (`docs/specs/formal/Handoff.tla`) alongside negative
+  controls (`Handoff-no-cas.cfg`, `Handoff-corrupt-claim.cfg`) verified with EveryState
+  `0.4.9`, and add mutation-verified SQLite scope-cache and handoff properties in
+  `test/properties/sqlite-cache.test.ts` and `test/properties/handoff.test.ts`
+  (`docs/specs/bug-properties.md`).
+- Update Biome and GitHub Actions dependencies and parallelize test/site build scripts for
+  faster CI feedback.
+
 ## [1.0.0-beta.19] - 2026-12-15
 
 ### Upgrading from beta.15
