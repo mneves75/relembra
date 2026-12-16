@@ -69,11 +69,7 @@ export type ProvenanceField = "agent" | "harness" | "model" | "host" | "source" 
  * tier, trust above the principal's ceiling, or a summary's trust above its sources'.
  */
 export type ProvenanceRule =
-  | GuardRule
-  | "missing"
-  | "unknown-tier"
-  | "above-ceiling"
-  | "above-sources";
+  GuardRule | "missing" | "unknown-tier" | "above-ceiling" | "above-sources";
 
 /**
  * A provenance field is refused (ProvenanceRule): a write's field is missing, breaks a guard rule,
@@ -243,12 +239,7 @@ export type ImportRule =
 
 /** A string that names something, and must be well-formed UTF-16. */
 export type NamingField =
-  | "scope"
-  | "principal id"
-  | "memory id"
-  | "fence key"
-  | "carrier id"
-  | "carrier kind";
+  "scope" | "principal id" | "memory id" | "fence key" | "carrier id" | "carrier kind";
 
 /**
  * A scope, principal id, memory id, fence key, carrier id or carrier kind holds a lone surrogate
