@@ -629,35 +629,26 @@ describe.skipIf(NO_RELEASE_TOOLING)(
       expect(tagged(f)).toBe(false);
     });
 
-    test("refuses a prerelease staged under latest and a stable release staged under beta", () => {
-      const pre = fixture();
-      expect(hmo(pre).status).toBe(0);
-      writeFileSync(
-        join(pre.fixtures, "log-900.txt"),
-        readFileSync(join(pre.fixtures, "log-900.txt"), "utf8").replace(
-          "with tag beta",
-          "with tag latest",
-        ),
-      );
-      const preRun = prd(pre);
-      expect(preRun.status).toBe(1);
-      expect(preRun.stderr).toContain("staged under latest");
-      expect(preRun.stderr).toContain("npm stage reject");
-
-      const stable = fixture({ version: "1.2.3" });
-      expect(hmo(stable).status).toBe(0);
-      writeFileSync(
-        join(stable.fixtures, "log-900.txt"),
-        readFileSync(join(stable.fixtures, "log-900.txt"), "utf8").replace(
-          "with tag latest",
-          "with tag beta",
-        ),
-      );
-      const stableRun = prd(stable);
-      expect(stableRun.status).toBe(1);
-      expect(stableRun.stderr).toContain("staged under beta, not latest");
-      expect(stableRun.stderr).toContain("npm stage reject");
-    });
+    for (const [version, expected, observed] of [
+      [VERSION, "beta", "latest"],
+      [VERSION, "beta", "next"],
+      ["1.2.3", "latest", "beta"],
+    ] as const) {
+      test(`refuses ${version} staged under ${observed} instead of ${expected}`, () => {
+        const f = fixture({ version });
+        expect(hmo(f).status).toBe(0);
+        const log = join(f.fixtures, "log-900.txt");
+        writeFileSync(
+          log,
+          readFileSync(log, "utf8").replace(`with tag ${expected}`, `with tag ${observed}`),
+        );
+        const run = prd(f);
+        expect(run.status).toBe(1);
+        expect(run.stderr).toContain(`staged under ${observed}, not ${expected}`);
+        expect(run.stderr).toContain("npm stage reject");
+        expect(ghCalls(f).some((c) => c.startsWith("workflow run pages.yml"))).toBe(false);
+      });
+    }
 
     test("refuses when origin/main moved since hmo, before tagging", () => {
       const f = fixture();

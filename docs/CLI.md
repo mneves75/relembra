@@ -330,8 +330,10 @@ Other actions return JSON with `state`, `revision`, `agent`, `text`, `savedAt`, 
 and a digest of Git status plus metadata for dirty paths, including staged and untracked files.
 A save compares against itself. If status is unavailable (for example, a timeout or over 1 MiB
 of output, a warning on Git status or a dirty path outside UTF-8), the unavailable snapshot and `changed` are null.
-Git names used for checkout identity must be valid UTF-8. A malformed checkpoint returns
-`integrity` from `resume` or `take` without changing the revision. Review Git manually even when
+Git names used for checkout identity must be valid UTF-8. A branch change detected during
+inspection returns `op-conflict`. Verify the checkout and resume on the intended branch.
+A stored revision must be a UUID v4 matching the checkpoint body. A malformed checkpoint
+returns `integrity` from `resume` or `take` without changing the revision. Review Git manually even when
 `changed` is false. Ignored files and submodule changes are excluded. Revisions coordinate
 cooperating writers. Any local agent with the latest revision can take over again after a crash.
 They cannot stop other processes editing files. During a rebase or bisect a detached checkout

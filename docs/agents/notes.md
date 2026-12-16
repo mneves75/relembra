@@ -5,6 +5,18 @@ Dated entries, newest first. Keep out secrets, local paths, private names and se
 the repository is public. Code and procedure live in their own files; this file holds only what
 those files cannot say: the mistake, the dead end, the thing that turned out to matter.
 
+## 2026-12-15: publication candidates
+
+- Keep Git discovery out of open-stdin timing checks. Two Git subprocesses can together
+  exceed the three-second assertion before stdin is read. Supplying the sandbox's scope
+  leaves the original deadline and the oversized-input, stalled-input and valid-write
+  controls intact. Tests for Git discovery still run with no explicit scope.
+- A source tag can exist without a GitHub release or an npm version. Compare the last
+  published release and the npm beta channel when collecting upgrade instructions.
+  Creating the candidate tag at merge time prevents the publisher from preparing it.
+- Simulate a second prerelease channel as well as `latest` when testing npm staging.
+  Comparing only the prerelease flag misses a mix-up between `beta` and `next`.
+
 ## 2026-12-14: portability checks
 
 - A portable revision above the signed 32-bit boundary needs both a wide Postgres column

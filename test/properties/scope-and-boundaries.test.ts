@@ -76,7 +76,10 @@ describe("scope-and-boundaries: CLI scope and remote normalization", () => {
         'case "$*" in',
         `  *"--show-toplevel"*) printf '%s\\n' "${fakeRepo}" ;;`,
         `  *"symbolic-ref -q HEAD"*) /bin/cat "${fakeBin}/branch" ;;`,
-        `  *"status --porcelain=v2"*) /bin/cat "${fakeBin}/status" ;;`,
+        '  *"status --porcelain=v2"*)',
+        `    /bin/cat "${fakeBin}/status"`,
+        `    if [ -s "${fakeBin}/warning" ]; then echo warning >&2; fi`,
+        `    if [ -s "${fakeBin}/switch" ]; then echo -next >> "${fakeBin}/branch"; fi ;;`,
         `  *"remote get-url origin"*) IFS= read -r line < "${remoteFile}" && printf '%s\\n' "$line" ;;`,
         `  *"--git-common-dir"*) printf '%s\\n' "${join(fakeRepo, ".git")}" ;;`,
         "  *) exit 1 ;;",
@@ -108,6 +111,42 @@ describe("scope-and-boundaries: CLI scope and remote normalization", () => {
       expect(() => tree().snapshot()).toThrow(CliError);
       writeFileSync(branch, Buffer.concat([Buffer.from("refs/heads/test-"), bad]));
       expect(tree).toThrow(CliError);
+    });
+  });
+
+  for (const warning of [false, true]) {
+    posixTest(`Git branch switches after status conflict (warning=${warning})`, async () => {
+      await forAll("git-checkout-switch", 3, (rng) => {
+        const name = rng.word();
+        const tree = () => checkout({ PATH: fakeBin }, fakeRepo);
+        writeFileSync(join(fakeBin, "branch"), `refs/heads/${name}`);
+        writeFileSync(
+          join(fakeBin, "status"),
+          `# branch.oid (initial)\0# branch.head ${name}\0? dirty\0`,
+        );
+        writeFileSync(join(fakeBin, "warning"), warning ? "yes" : "");
+        try {
+          if (!warning) expect(tree().snapshot().files).toBe(1);
+          writeFileSync(join(fakeBin, "switch"), "yes");
+          expect(() => tree().snapshot()).toThrow(expect.objectContaining({ code: "op-conflict" }));
+        } finally {
+          writeFileSync(join(fakeBin, "warning"), "");
+          writeFileSync(join(fakeBin, "switch"), "");
+        }
+      });
+    });
+  }
+
+  posixTest("Git object IDs have exactly 40 or 64 hex digits", async () => {
+    writeFileSync(join(fakeBin, "branch"), "refs/heads/test\n");
+    await forAll("git-checkout-oid", 3, (rng) => {
+      const tree = checkout({ PATH: fakeBin }, fakeRepo);
+      for (const length of [40, 64, rng.between(41, 63)]) {
+        const oid = rng.chars("abcdef0123456789", length);
+        writeFileSync(join(fakeBin, "status"), `# branch.oid ${oid}\0# branch.head test\0`);
+        if (length === 40 || length === 64) expect(tree.snapshot().head).toBe(oid);
+        else expect(() => tree.snapshot()).toThrow(CliError);
+      }
     });
   });
 

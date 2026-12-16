@@ -1,6 +1,6 @@
 # Local agent handoff
 
-Status: implemented on the working branch
+Status: shipped in source
 
 ## Recovery contract
 
@@ -41,8 +41,9 @@ budget. No pending text enters the hook, memory export, search index or memory s
 Explicit inspection hashes bounded Git status output and stats dirty paths. An undecodable
 Git root or branch cannot identify a slot. A failed snapshot, including a status warning or a
 dirty path outside UTF-8, yields unknown drift. Resume and take require a complete saved
-checkpoint, including a timestamp and either a full snapshot or explicit null.
-A changed branch during inspection aborts the operation.
+checkpoint, including a matching UUID v4 revision, a timestamp and either a full snapshot
+or explicit null. Check the symbolic HEAD again after inspection, even when status fails.
+A detected branch change aborts the operation before any checkpoint update.
 
 Run `RELEMBRA_REQUIRE_BINARY=1 bun test test/cli/handoff.test.ts` to exercise the compiled
 CLI and MCP in temporary repositories. See the [CLI contract](../../CLI.md#relembra-handoff)

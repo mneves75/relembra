@@ -116,6 +116,11 @@ second build, not the release binary: the release ships the locally gated one.
 
 ## Publication
 
+Choose an unused version before running the release checks. If a source tag already exists,
+preserve it and prepare a fresh version. Leave the new tag free for `prd`, including after
+the merge. Only the changelog section for the new version becomes the release notes. Carry
+forward all upgrade steps since the last published release, including any schema changes.
+
 `scripts/deploy.sh` runs this section, in two stages, and the steps below say what each does; a
 change to one goes into the other in the same commit. Run a step by hand only when the script
 refuses and its reason has been dealt with.
@@ -149,8 +154,9 @@ checkout if `main` advanced concurrently: tag
 check the draft's assets, read GitHub's clock (the `Date` header of `gh api -i rate_limit`; the
 runs publication starts are found from that time, so a local clock ahead of GitHub's cannot hide
 them, and a header that cannot be read is refused while the tag and draft can still be undone),
-publish, follow the `release.yml` run and bind the staged archive to the
-release's by sha1, dispatch and follow `pages.yml`, then download the published assets and check
+publish, follow the `release.yml` run and check the staged archive's SHA-1 and the exact npm
+dist-tag declared by the retained package. A mismatch stops the Pages dispatch. After a match,
+dispatch and follow `pages.yml`, then download the published assets and check
 them again, and write `.scratch/deploy/<version>/published.json` with what the evidence record
 needs. Until the draft is published every step can be undone, and a failure prints the commands
 that undo it; after that a failure is reported and nothing is undone, because a published release

@@ -5,6 +5,26 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0-beta.19] - 2026-12-15
+
+### Upgrading from beta.15
+
+- Back up Postgres and stop older clients before opening the store. Schema 4 widens
+  revision numbers and can rewrite the memories table under an exclusive lock. Allow
+  time and disk space for the rewrite. Older clients refuse the new schema.
+- If you use the optional `@earendil-works/pi-durable` peer, install exactly `1.10.0`.
+  Use a nonblank host namespace of at most 495 UTF-8 bytes.
+- The changes since beta.15 include local CLI and MCP handoffs, atomic MCP `supersede`,
+  Git scope resolution, fixes for fragmented MCP input and lower rendering overhead.
+  See the beta.16 through beta.18 entries below for details.
+
+### Fixed
+
+- Reject malformed checkpoint revisions before resuming or taking work. Recheck the
+  branch after Git inspection so a switch cannot silently mix two checkouts' state.
+- Verify the npm channel against the retained package before deploying the site.
+  An unexpected prerelease channel now stops publication of the site.
+
 ## [1.0.0-beta.18] - 2026-12-14
 
 - Preserve portable revision numbers above 2,147,483,647 on Postgres. Schema 4 widens

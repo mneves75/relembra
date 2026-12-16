@@ -84,6 +84,11 @@ const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
 const RETRYABLE = new Set(["40001", "40P01"]);
 const MEMORY_COLUMNS =
   "id, scope, seq, pinned, noted_at, revision_number, text, revised_at, provenance, status, superseded_by, sources, origin";
+// Keep these bounds in sync with memoryFromRow and the portable numeric limits.
+const INVALID_CANDIDATE_METADATA = `(pg_catalog.char_length(id) = 0 OR pg_catalog.octet_length(id) > 128
+               OR pg_catalog.char_length(scope) = 0 OR pg_catalog.octet_length(scope) > 256
+               OR revision_number < 1 OR revision_number > 9007199254740991
+               OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)`;
 
 /**
  * Opens (and creates or migrates) a relembra store in a Postgres schema, through the host's
@@ -458,10 +463,7 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
            WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
              AND status = 'live'
              AND id IN (SELECT pg_catalog.jsonb_array_elements_text($2::text::jsonb))
-             AND (pg_catalog.char_length(id) = 0 OR pg_catalog.octet_length(id) > 128
-               OR pg_catalog.char_length(scope) = 0 OR pg_catalog.octet_length(scope) > 256
-               OR revision_number < 1 OR revision_number > 9007199254740991
-               OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)
+             AND ${INVALID_CANDIDATE_METADATA}
            LIMIT 1`,
           [scopesJson, JSON.stringify(scored.map((hit) => hit.memoryId))],
         );
@@ -494,10 +496,7 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
            WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
              AND status = 'live'
              AND sources IS NOT NULL
-             AND (pg_catalog.char_length(id) = 0 OR pg_catalog.octet_length(id) > 128
-               OR pg_catalog.char_length(scope) = 0 OR pg_catalog.octet_length(scope) > 256
-               OR revision_number < 1 OR revision_number > 9007199254740991
-               OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)
+             AND ${INVALID_CANDIDATE_METADATA}
            LIMIT 1`,
           [scopesJson],
         );
@@ -516,10 +515,7 @@ export async function openPostgresStore(options: PostgresStoreOptions): Promise<
           `SELECT 1 AS x FROM ${s}.memories
            WHERE scope IN (SELECT pg_catalog.jsonb_array_elements_text($1::text::jsonb))
              AND status = 'live'
-             AND (pg_catalog.char_length(id) = 0 OR pg_catalog.octet_length(id) > 128
-               OR pg_catalog.char_length(scope) = 0 OR pg_catalog.octet_length(scope) > 256
-               OR revision_number < 1 OR revision_number > 9007199254740991
-               OR revised_at < -8640000000000000 OR revised_at > 8640000000000000)
+             AND ${INVALID_CANDIDATE_METADATA}
            LIMIT 1`,
           [scopesJson],
         );
