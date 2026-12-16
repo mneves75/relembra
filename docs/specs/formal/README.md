@@ -19,6 +19,7 @@ bounds". It is not a proof for every size.
 | pi-durable takeover and crash | none of its own: the store's fence epoch per key, and op-id replay | advanceFence, enforceFence, integrationOpId | `src/relembra.ts:1107`, `:1113`; `src/pi-durable/index.ts:313` | no | A takeover is one monotone epoch, compared and raised inside the store transaction it guards. Each write is one transaction keyed by its op id. With no interleaving inside the library, a model would restate the code. `test/pi-durable-takeover.test.ts` and `test/pi-durable-crash.test.ts` cover it |
 | M9 MCP line splitter | `SplitterState` (accumulating, discarding), owned partial bytes | receive, producer buffer reuse, newline or EOF reset | `src/cli/mcp-lines.ts` `LineSplitter` | yes, `McpFraming.tla` | A producer may overwrite a read buffer after each push |
 | M10 Rendering budget | Full → optional wake index → validate only | Accept a whole row, try a shorter index, or stop emitting | `src/render.ts` `budgetedEntries` | yes, `RenderBudget.tla` | Tail corruption must still refuse the read |
+| M11 Checkout handoff | `absent`, `open`, `claimed`, `corrupt` per `(repo, branch)` location | `FreshSave`, `StartTake`/`CommitTake`, `StartSaveRev`/`CommitSaveRev`, `Corrupt`, `Done` | `src/cli/handoff.ts` `runHandoff`, `readCheckpoint` | yes, `Handoff.tla` | Concurrent agents race CAS `--rev` claims and damaged rows must fail closed |
 
 ## How to run
 
@@ -58,6 +59,9 @@ below are everystate's own counts, from that command with each config.
 | `WalScrub-buggy-clear.cfg` | `NoLostScrub` violated (control, exit 12) | 397 / 203 | 8 |
 | `PostgresMigration.cfg` | pass | 952 / 598 | 22 |
 | `PostgresMigration-unlocked.cfg` | `NeverTouchNewer` violated (control, exit 12) | 913 / 470 | 11 |
+| `Handoff.cfg` | pass | 67,310 / 14,852 | 9 |
+| `Handoff-no-cas.cfg` | `SingleWinnerPerRevision` violated (control, exit 12) | 1,975 / 953 | 6 |
+| `Handoff-corrupt-claim.cfg` | `CorruptNotOverwrittenBySave` violated (control, exit 12) | 509 / 305 | 5 |
 
 Each passing model also has mutations as positive controls. Each mutation is one textual change
 that breaks one rule of the code, and it must make the checker fail. These mutants are not
@@ -83,6 +87,8 @@ committed. Each row gives the change, so it can be reapplied.
 | M6 | `EnforceAwait = FALSE` (`TransferReplay-no-await.cfg`: skips `awaiting_tombstone` and `awaiting_redact` guards) | `NoLiveOverAwaitingTombstone` (exit 12) |
 | M7 | `BuggyClear = TRUE` (`WalScrub-buggy-clear.cfg`: `clearScrub` writes current `redacted` instead of `before.redacted`) | `NoLostScrub` (exit 12) |
 | M8 | `UseAdvisoryLock = FALSE` (`PostgresMigration-unlocked.cfg`: skips `pg_advisory_xact_lock`) | `NeverTouchNewer` (exit 12) |
+| M11 | `EnforceCas = FALSE` (`Handoff-no-cas.cfg`: unguarded `UPDATE WHERE location=?`) | `SingleWinnerPerRevision` (exit 12) |
+| M11 | `RejectCorruptSaveRev = FALSE` (`Handoff-corrupt-claim.cfg`: skips `readCheckpoint` on `save --rev`) | `CorruptNotOverwrittenBySave` (exit 12) |
 
 ## M9: MCP partial-line ownership (`McpFraming.tla`)
 
@@ -337,3 +343,23 @@ model. The seeded rendering tests compare actual UTF-8 boundaries to eager outpu
 With tail validation removed, a three-unit row fits, a four-unit row overflows, and a
 third row carries invalid metadata. The unchecked reader accepts that input. The
 negative control detects the violation at depth four.
+
+## M11: Checkout handoff (`Handoff.tla`)
+
+`Handoff.tla` models local checkout/branch handoffs (`src/cli/handoff.ts`) across two
+isolated location keys (`main`, `feat`), two competing agents (`a1`, `a2`), and a
+three-revision bound (`MaxRevs = 3`). States per location are `absent`, `open`, `claimed`,
+and `corrupt`.
+
+Invariants checked (`CHECK_DEADLOCK TRUE`):
+
+- `RevisionStateConsistent`: `state[l] = "absent"` iff `rev[l] = 0` and `owner[l] = "none"`.
+- `SingleWinnerPerRevision`: at most one `take --rev` can commit against any revision on a
+  given location key.
+- `CorruptNotOverwrittenBySave`: `save --rev` must validate existing checkpoints via
+  `readCheckpoint` and fail closed on corrupt rows rather than overwriting them; only
+  `done --rev` matching the stored revision clears a row.
+
+Negative controls: `Handoff-no-cas.cfg` (`EnforceCas = FALSE`) violates
+`SingleWinnerPerRevision` at depth 6; `Handoff-corrupt-claim.cfg`
+(`RejectCorruptSaveRev = FALSE`) violates `CorruptNotOverwrittenBySave` at depth 5.

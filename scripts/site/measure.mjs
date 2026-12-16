@@ -23,7 +23,8 @@ function add(path, type, compressed = true) {
   return data;
 }
 const html = add("index.html", "text/html").toString();
-add("assets/site.css", "text/css");
+if (html.includes("assets/site.min.css")) add("assets/site.min.css", "text/css");
+else add("assets/site.css", "text/css");
 add("assets/site.min.js", "text/javascript");
 add("assets/relembra.js", "text/javascript");
 add("assets/favicon.svg", "image/svg+xml");
@@ -143,6 +144,7 @@ async function run(width, lang, sample) {
   await step(".cmd__copy");
   await step(".film", (l) => l.scrollIntoViewIfNeeded());
   await step("summary");
+  await step("#perguntas details:nth-of-type(2) summary");
   await step("summary");
   await step(`[data-set-lang="${lang === "en" ? "pt-BR" : "en"}"]`);
   await page.waitForTimeout(750);
@@ -151,7 +153,8 @@ async function run(width, lang, sample) {
     JSON.stringify({ sample, width, lang, initial, sent, received, requests, errors, shifts }),
   );
   assert.deepEqual(errors, []);
-  assert(shifts.every((s) => s.phase === "summary" && s.input));
+  if (revision) assert(shifts.every((s) => s.phase === "summary" && s.input));
+  else assert.deepEqual(shifts, []);
   if (!revision) {
     const resources = await page.evaluate(() =>
       performance.getEntriesByType("resource").map((r) => r.name),

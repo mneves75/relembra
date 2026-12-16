@@ -396,13 +396,7 @@ function checkHeader(value: UncheckedLine): ExportHeader {
 
 /** An identifier field of an import file, named as an ImportError's detail names it. */
 type IdentifierField =
-  | "memoryId"
-  | "by"
-  | "sources"
-  | "origin"
-  | "scope"
-  | "principalId"
-  | "relembra";
+  "memoryId" | "by" | "sources" | "origin" | "scope" | "principalId" | "relembra";
 
 /**
  * The identifier rule (docs/FORMAT.md, "Import of an export"): a string, well-formed Unicode

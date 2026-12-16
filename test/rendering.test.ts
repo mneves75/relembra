@@ -7,6 +7,7 @@ import {
   renderMemory,
   utf8Bytes,
   wakeEntries,
+  wakeOrder,
 } from "../src/render.js";
 import { createMemoryStore } from "../src/testing/memory-store.js";
 import { openRendering, parseRendering, SCOPE, unescapeText } from "./render-support.js";
@@ -359,5 +360,17 @@ describe("a wake renders only what its budget can hold", () => {
     const sound = stored({ id: "m-ok", text: "Sound." });
     for (const budget of [9_500, 300, 0])
       expect(() => wakeEntries([long, sound], budget)).not.toThrow();
+  });
+
+  test("wakeOrder handles 150,000 memories without overflowing argument spread limits", () => {
+    const base = stored({ id: "m-base", text: "Large wake collection entry." });
+    const many: Memory[] = new Array(150_000);
+    for (let i = 0; i < many.length; i++) {
+      many[i] = { ...base, id: `m-${i}`, seq: i + 1 };
+    }
+    const ordered = wakeOrder(many);
+    expect(ordered.length).toBe(150_000);
+    expect(ordered[0]?.id).toBe("m-149999");
+    expect(ordered.at(-1)?.id).toBe("m-0");
   });
 });

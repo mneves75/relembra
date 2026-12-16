@@ -10,8 +10,12 @@
  */
 import { readFileSync } from "node:fs";
 
-/** A test file is in the Postgres lane when it mentions any of these. */
-const POSTGRES = /postgres-support|postgres-fixture|RELEMBRA_POSTGRES_URL/;
+/**
+ * A test file is in the Postgres lane only when it imports the Postgres test harness
+ * (`postgres-support` or `postgres-fixture`), never when it merely names Postgres env vars.
+ */
+const POSTGRES =
+  /(?:from|import\s*\()\s*["']\.\.?\/(?:.*\/)?postgres-(?:support|fixture)(?:\.js)?["']/;
 /** Bun's default test file names. Hidden directories and node_modules are skipped, as Bun does. */
 const TEST_FILES = new Bun.Glob("**/*{.test,_test,.spec,_spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts}");
 

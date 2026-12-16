@@ -1,6 +1,62 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite";
 import type { TermCounts, TermIndexRead, TermPosting } from "../ports.js";
 import { BM25_B, BM25_K1, BM25_STEM_WEIGHT, documentTerms, type QueryTerm } from "../ranking.js";
+
+export interface LazyStatement {
+  get(...params: SQLInputValue[]): ReturnType<StatementSync["get"]>;
+  all(...params: SQLInputValue[]): ReturnType<StatementSync["all"]>;
+  run(...params: SQLInputValue[]): ReturnType<StatementSync["run"]>;
+}
+
+/** Defers sqlite statement preparation until first execution so cold reads compile only what they run. */
+export function lazyStmt(db: DatabaseSync, sql: string): LazyStatement {
+  let compiled: StatementSync | undefined;
+  const stmt = () => {
+    if (compiled === undefined) compiled = db.prepare(sql);
+    return compiled;
+  };
+  return {
+    get: (...params) => stmt().get(...params),
+    all: (...params) => stmt().all(...params),
+    run: (...params) => stmt().run(...params),
+  };
+}
+
+/** Queries integer primary keys with fixed prepared `IN` buckets (<= 64) compiled lazily per bucket. */
+export function createPosBatchFetcher<Row>(
+  db: DatabaseSync,
+  sqlPrefix: string,
+  sqlSuffix = "",
+): (positions: readonly number[]) => Row[] {
+  const buckets: Record<number, StatementSync | undefined> = {};
+  let fallback: StatementSync | undefined;
+  const stmtFor = (size: number): StatementSync => {
+    let stmt = buckets[size];
+    if (stmt === undefined) {
+      stmt = db.prepare(
+        `${sqlPrefix} IN (${Array.from({ length: size }, () => "?").join(", ")})${sqlSuffix}`,
+      );
+      buckets[size] = stmt;
+    }
+    return stmt;
+  };
+  return (positions) => {
+    const count = positions.length;
+    if (count === 0) return [];
+    if (count > 64) {
+      fallback ??= db.prepare(`${sqlPrefix} IN (SELECT value FROM json_each(?))${sqlSuffix}`);
+      return fallback.all(JSON.stringify(positions)) as Row[];
+    }
+    const bucket = count === 1 ? 1 : count <= 4 ? 4 : count <= 16 ? 16 : 64;
+    const stmt = stmtFor(bucket);
+    if (count === bucket) return stmt.all(...positions) as Row[];
+    const fill = positions[0] as number;
+    const args: number[] = Array(bucket);
+    for (let i = 0; i < count; i++) args[i] = positions[i] as number;
+    for (let i = count; i < bucket; i++) args[i] = fill;
+    return stmt.all(...args) as Row[];
+  };
+}
 
 /**
  * Ticket 19's term index, in the same file as the memories (schema version 4). Only live
@@ -90,62 +146,82 @@ export interface TermIndex {
 
 /** The index's statements on `db`, whose schema must be version 4 or later. */
 export function termIndex(db: DatabaseSync): TermIndex {
-  const insertDoc = db.prepare(
+  const insertDoc = lazyStmt(
+    db,
     "INSERT INTO term_docs (position, memory_id, scope, seq, length_all, length_kept) VALUES (?, ?, ?, ?, ?, ?)",
   );
-  const addToScope = db.prepare(`
-    INSERT INTO term_scopes (scope, memories, length_all, length_kept) VALUES (?, 1, ?, ?)
-    ON CONFLICT (scope) DO UPDATE SET
-      memories = memories + 1,
-      length_all = length_all + excluded.length_all,
-      length_kept = length_kept + excluded.length_kept
-  `);
-  const insertPosting = db.prepare(
+  const addToScope = lazyStmt(
+    db,
+    `INSERT INTO term_scopes (scope, memories, length_all, length_kept) VALUES (?, 1, ?, ?)
+     ON CONFLICT (scope) DO UPDATE SET
+       memories = memories + 1,
+       length_all = length_all + excluded.length_all,
+       length_kept = length_kept + excluded.length_kept`,
+  );
+  const insertPosting = lazyStmt(
+    db,
     "INSERT INTO term_postings (scope, form, term, position, count_all, count_kept) VALUES (?, ?, ?, ?, ?, ?)",
   );
-  const selectDoc = db.prepare(
+  const selectDoc = lazyStmt(
+    db,
     "SELECT scope, length_all, length_kept FROM term_docs WHERE position = ?",
   );
-  const deletePostings = db.prepare("DELETE FROM term_postings WHERE position = ?");
-  const deleteDoc = db.prepare("DELETE FROM term_docs WHERE position = ?");
-  const removeFromScope = db.prepare(`
-    UPDATE term_scopes
-    SET memories = memories - 1, length_all = length_all - ?, length_kept = length_kept - ?
-    WHERE scope = ?
-  `);
-  const deleteEmptyScope = db.prepare("DELETE FROM term_scopes WHERE scope = ? AND memories = 0");
-  const selectStatistics = db.prepare(`
-    SELECT coalesce(sum(memories), 0) AS memories,
-           coalesce(sum(length_all), 0) AS length_all,
-           coalesce(sum(length_kept), 0) AS length_kept
-    FROM term_scopes WHERE scope IN (SELECT value FROM json_each(?))
-  `);
-  const selectStatisticsOne = db.prepare(`
-    SELECT coalesce(sum(memories), 0) AS memories,
-           coalesce(sum(length_all), 0) AS length_all,
-           coalesce(sum(length_kept), 0) AS length_kept
-    FROM term_scopes WHERE scope = ?
-  `);
-  const selectPostingsOnly = db.prepare(`
-    SELECT position, count_all, count_kept
-    FROM term_postings
-    WHERE scope = ? AND form = ? AND term = ?
-  `);
-  const selectPostingsAll = db.prepare(`
-    SELECT position, count_all AS c
-    FROM term_postings
-    WHERE scope = ? AND form = ? AND term = ? AND count_all > 0
-  `);
-  const selectPostingsKept = db.prepare(`
-    SELECT position, count_kept AS c
-    FROM term_postings
-    WHERE scope = ? AND form = ? AND term = ? AND count_kept > 0
-  `);
-  const selectDocsByPos = db.prepare(`
-    SELECT position, memory_id, seq, length_all, length_kept
-    FROM term_docs
-    WHERE position IN (SELECT value FROM json_each(?))
-  `);
+  const deletePostings = lazyStmt(db, "DELETE FROM term_postings WHERE position = ?");
+  const deleteDoc = lazyStmt(db, "DELETE FROM term_docs WHERE position = ?");
+  const removeFromScope = lazyStmt(
+    db,
+    `UPDATE term_scopes
+     SET memories = memories - 1, length_all = length_all - ?, length_kept = length_kept - ?
+     WHERE scope = ?`,
+  );
+  const deleteEmptyScope = lazyStmt(db, "DELETE FROM term_scopes WHERE scope = ? AND memories = 0");
+  const selectStatistics = lazyStmt(
+    db,
+    `SELECT coalesce(sum(memories), 0) AS memories,
+            coalesce(sum(length_all), 0) AS length_all,
+            coalesce(sum(length_kept), 0) AS length_kept
+     FROM term_scopes WHERE scope IN (SELECT value FROM json_each(?))`,
+  );
+  const selectStatisticsOne = lazyStmt(
+    db,
+    `SELECT coalesce(sum(memories), 0) AS memories,
+            coalesce(sum(length_all), 0) AS length_all,
+            coalesce(sum(length_kept), 0) AS length_kept
+     FROM term_scopes WHERE scope = ?`,
+  );
+  const selectPostingsOnly = lazyStmt(
+    db,
+    `SELECT position, count_all, count_kept
+     FROM term_postings
+     WHERE scope = ? AND form = ? AND term = ?`,
+  );
+  const selectPostingsAll = lazyStmt(
+    db,
+    `SELECT position, count_all AS c
+     FROM term_postings
+     WHERE scope = ? AND form = ? AND term = ? AND count_all > 0`,
+  );
+  const selectPostingsKept = lazyStmt(
+    db,
+    `SELECT position, count_kept AS c
+     FROM term_postings
+     WHERE scope = ? AND form = ? AND term = ? AND count_kept > 0`,
+  );
+  const fetchDocsByPos = createPosBatchFetcher<DocMetaRow>(
+    db,
+    "SELECT position, memory_id, seq, length_all, length_kept FROM term_docs WHERE position",
+  );
+
+  // Synchronous scratch buffers reused across calls; findTopWithMatched never awaits or re-enters.
+  let scratchCounts = new Int32Array(256 * 8);
+  let scratchExactDf = new Int32Array(32);
+  let scratchStemDf = new Int32Array(32);
+  let scratchExactIdf = new Float64Array(32);
+  let scratchStemIdf = new Float64Array(32);
+  let scratchUb = new Float64Array(256);
+  let scratchSeen = new Uint8Array(256);
+  let scratchHtKeys = new Int32Array(0);
+  let scratchHtVals = new Int32Array(0);
 
   const readStats = (scopes: readonly string[]): StatisticsRow => {
     const single = scopes.length === 1 ? scopes[0] : undefined;
@@ -171,56 +247,159 @@ export function termIndex(db: DatabaseSync): TermIndex {
     if (totalLength === 0) return { hits: [], matchedPositions: [] };
     const avgdl = totalLength / n;
 
-    const exactGroups = new Map<string, number[]>();
-    const stemGroups = new Map<string, number[]>();
-    for (let i = 0; i < termCount; i++) {
-      const term = terms[i];
-      if (term === undefined) continue;
-      const eg = exactGroups.get(term.exact);
-      if (eg === undefined) exactGroups.set(term.exact, [i]);
-      else eg.push(i);
-      const sg = stemGroups.get(term.stem);
-      if (sg === undefined) stemGroups.set(term.stem, [i]);
-      else sg.push(i);
+    if (termCount > scratchExactDf.length) {
+      scratchExactDf = new Int32Array(termCount);
+      scratchStemDf = new Int32Array(termCount);
+      scratchExactIdf = new Float64Array(termCount);
+      scratchStemIdf = new Float64Array(termCount);
     }
+    scratchExactDf.fill(0, 0, termCount);
+    scratchStemDf.fill(0, 0, termCount);
 
     const stride = termCount * 2;
-    let counts = new Int32Array(256 * stride);
-    const posToIdx = new Map<number, number>();
+    if (scratchHtKeys.length === 0) {
+      scratchHtKeys = new Int32Array(1024);
+      scratchHtVals = new Int32Array(1024);
+    }
+    let htCap = scratchHtKeys.length;
+    let htMask = htCap - 1;
+    scratchHtKeys.fill(-1);
+    let overflowMap: Map<number, number> | undefined;
     const positions: number[] = [];
-    const exactDf = new Int32Array(termCount);
-    const stemDf = new Int32Array(termCount);
     const stmt = keepStopWords ? selectPostingsAll : selectPostingsKept;
 
-    const scanForm = (
+    const rehashHt = () => {
+      const oldKeys = scratchHtKeys;
+      const oldVals = scratchHtVals;
+      const oldCap = htCap;
+      htCap = oldCap * 2;
+      htMask = htCap - 1;
+      const nextKeys = new Int32Array(htCap);
+      const nextVals = new Int32Array(htCap);
+      nextKeys.fill(-1);
+      for (let i = 0; i < oldCap; i++) {
+        const k = oldKeys[i] as number;
+        if (k === -1) continue;
+        let slot = Math.imul(k, 0x9e3779b1) & htMask;
+        while (nextKeys[slot] !== -1) slot = (slot + 1) & htMask;
+        nextKeys[slot] = k;
+        nextVals[slot] = oldVals[i] as number;
+      }
+      scratchHtKeys = nextKeys;
+      scratchHtVals = nextVals;
+    };
+
+    const allocDocSlot = (idx: number) => {
+      const rowStart = idx * stride;
+      const rowEnd = rowStart + stride;
+      if (rowEnd > scratchCounts.length) {
+        const grown = new Int32Array(Math.max(scratchCounts.length * 2, rowEnd));
+        grown.set(scratchCounts);
+        scratchCounts = grown;
+      }
+      scratchCounts.fill(0, rowStart, rowEnd);
+    };
+
+    const getOrAddDocIdx = (position: number): number => {
+      if (Number.isSafeInteger(position) && position >= 0 && position <= 0x7fff_fffe) {
+        if ((positions.length + 1) * 2 >= htCap) rehashHt();
+        let slot = Math.imul(position, 0x9e3779b1) & htMask;
+        for (;;) {
+          const existing = scratchHtKeys[slot] as number;
+          if (existing === position) return scratchHtVals[slot] as number;
+          if (existing === -1) {
+            const idx = positions.length;
+            positions.push(position);
+            scratchHtKeys[slot] = position;
+            scratchHtVals[slot] = idx;
+            allocDocSlot(idx);
+            return idx;
+          }
+          slot = (slot + 1) & htMask;
+        }
+      }
+      overflowMap ??= new Map<number, number>();
+      let idx = overflowMap.get(position);
+      if (idx === undefined) {
+        idx = positions.length;
+        positions.push(position);
+        overflowMap.set(position, idx);
+        allocDocSlot(idx);
+      }
+      return idx;
+    };
+
+    const lookupDocIdx = (position: number): number | undefined => {
+      if (Number.isSafeInteger(position) && position >= 0 && position <= 0x7fff_fffe) {
+        let slot = Math.imul(position, 0x9e3779b1) & htMask;
+        for (;;) {
+          const existing = scratchHtKeys[slot] as number;
+          if (existing === position) return scratchHtVals[slot] as number;
+          if (existing === -1) return undefined;
+          slot = (slot + 1) & htMask;
+        }
+      }
+      return overflowMap?.get(position);
+    };
+
+    const hasDuplicates = (readKey: (term: QueryTerm) => string): boolean => {
+      for (let i = 1; i < termCount; i++) {
+        const key = readKey(terms[i] as QueryTerm);
+        for (let j = 0; j < i; j++) {
+          if (readKey(terms[j] as QueryTerm) === key) return true;
+        }
+      }
+      return false;
+    };
+
+    const scanDistinct = (
       form: number,
-      groups: Map<string, number[]>,
+      readKey: (term: QueryTerm) => string,
       offset: number,
       dfArr: Int32Array,
     ) => {
+      for (let i = 0; i < termCount; i++) {
+        const term = terms[i];
+        if (term === undefined) continue;
+        const key = readKey(term);
+        for (const scope of scopes) {
+          for (const row of stmt.all(scope, form, key) as unknown as PostingCountRow[]) {
+            const idx = getOrAddDocIdx(row.position);
+            scratchCounts[idx * stride + offset + i] = row.c;
+            dfArr[i] = (dfArr[i] ?? 0) + 1;
+          }
+        }
+      }
+    };
+
+    const scanGrouped = (
+      form: number,
+      readKey: (term: QueryTerm) => string,
+      offset: number,
+      dfArr: Int32Array,
+    ) => {
+      const groups = new Map<string, number[]>();
+      for (let i = 0; i < termCount; i++) {
+        const term = terms[i];
+        if (term === undefined) continue;
+        const key = readKey(term);
+        const list = groups.get(key);
+        if (list === undefined) groups.set(key, [i]);
+        else list.push(i);
+      }
       for (const [key, indices] of groups) {
         const singleIdx = indices.length === 1 ? indices[0] : undefined;
         for (const scope of scopes) {
           for (const row of stmt.all(scope, form, key) as unknown as PostingCountRow[]) {
-            let idx = posToIdx.get(row.position);
-            if (idx === undefined) {
-              idx = positions.length;
-              positions.push(row.position);
-              posToIdx.set(row.position, idx);
-              if (positions.length * stride > counts.length) {
-                const grown = new Int32Array(counts.length * 2);
-                grown.set(counts);
-                counts = grown;
-              }
-            }
+            const idx = getOrAddDocIdx(row.position);
             const rowBase = idx * stride + offset;
             const c = row.c;
             if (singleIdx !== undefined) {
-              counts[rowBase + singleIdx] = c;
+              scratchCounts[rowBase + singleIdx] = c;
               dfArr[singleIdx] = (dfArr[singleIdx] ?? 0) + 1;
             } else {
               for (const ti of indices) {
-                counts[rowBase + ti] = c;
+                scratchCounts[rowBase + ti] = c;
                 dfArr[ti] = (dfArr[ti] ?? 0) + 1;
               }
             }
@@ -229,32 +408,39 @@ export function termIndex(db: DatabaseSync): TermIndex {
       }
     };
 
-    scanForm(EXACT, exactGroups, 0, exactDf);
-    scanForm(STEM, stemGroups, termCount, stemDf);
+    if (termCount === 1 || !hasDuplicates((t) => t.exact)) {
+      scanDistinct(EXACT, (t) => t.exact, 0, scratchExactDf);
+    } else {
+      scanGrouped(EXACT, (t) => t.exact, 0, scratchExactDf);
+    }
+    if (termCount === 1 || !hasDuplicates((t) => t.stem)) {
+      scanDistinct(STEM, (t) => t.stem, termCount, scratchStemDf);
+    } else {
+      scanGrouped(STEM, (t) => t.stem, termCount, scratchStemDf);
+    }
 
     const docCount = positions.length;
     if (docCount === 0) return { hits: [], matchedPositions: [] };
 
-    const exactIdf = new Float64Array(termCount);
-    const stemIdf = new Float64Array(termCount);
     for (let i = 0; i < termCount; i++) {
-      const ed = exactDf[i] ?? 0;
-      const sd = stemDf[i] ?? 0;
-      exactIdf[i] = Math.log(1 + (n - ed + 0.5) / (ed + 0.5));
-      stemIdf[i] = Math.log(1 + (n - sd + 0.5) / (sd + 0.5));
+      const ed = scratchExactDf[i] ?? 0;
+      const sd = scratchStemDf[i] ?? 0;
+      scratchExactIdf[i] = Math.log(1 + (n - ed + 0.5) / (ed + 0.5));
+      scratchStemIdf[i] = Math.log(1 + (n - sd + 0.5) / (sd + 0.5));
     }
 
     const docScore = (base: number, norm: number): number => {
       let total = 0;
       for (let i = 0; i < termCount; i++) {
-        const ef = counts[base + i] ?? 0;
+        const ef = scratchCounts[base + i] ?? 0;
         if (ef > 0) {
-          total += ((exactIdf[i] ?? 0) * ef * (BM25_K1 + 1)) / (ef + norm);
+          total += ((scratchExactIdf[i] ?? 0) * ef * (BM25_K1 + 1)) / (ef + norm);
           continue;
         }
-        const sf = counts[base + termCount + i] ?? 0;
+        const sf = scratchCounts[base + termCount + i] ?? 0;
         if (sf > 0) {
-          total += BM25_STEM_WEIGHT * (((stemIdf[i] ?? 0) * sf * (BM25_K1 + 1)) / (sf + norm));
+          total +=
+            BM25_STEM_WEIGHT * (((scratchStemIdf[i] ?? 0) * sf * (BM25_K1 + 1)) / (sf + norm));
         }
       }
       return total;
@@ -263,14 +449,13 @@ export function termIndex(db: DatabaseSync): TermIndex {
     const heap: TopTermHit[] = [];
     const scoreBatch = (batchIndices: readonly number[]) => {
       if (batchIndices.length === 0) return;
-      const batchPositions: number[] = [];
-      for (const idx of batchIndices) {
-        const pos = positions[idx];
-        if (pos !== undefined) batchPositions.push(pos);
+      const batchPositions: number[] = Array(batchIndices.length);
+      for (let i = 0; i < batchIndices.length; i++) {
+        batchPositions[i] = positions[batchIndices[i] as number] as number;
       }
-      const docs = selectDocsByPos.all(JSON.stringify(batchPositions)) as unknown as DocMetaRow[];
+      const docs = fetchDocsByPos(batchPositions);
       for (const doc of docs) {
-        const idx = posToIdx.get(doc.position);
+        const idx = lookupDocIdx(doc.position);
         if (idx === undefined) continue;
         const length = keepStopWords ? doc.length_all : doc.length_kept;
         const norm = BM25_K1 * (1 - BM25_B + (BM25_B * length) / avgdl);
@@ -286,37 +471,42 @@ export function termIndex(db: DatabaseSync): TermIndex {
     };
 
     if (docCount <= limit) {
-      const allIndices: number[] = [];
-      for (let idx = 0; idx < docCount; idx++) allIndices.push(idx);
+      const allIndices: number[] = Array(docCount);
+      for (let idx = 0; idx < docCount; idx++) allIndices[idx] = idx;
       scoreBatch(allIndices);
       return { hits: heap.sort(compareTopHitsDesc), matchedPositions: positions };
     }
 
+    if (docCount > scratchUb.length) {
+      const cap = Math.max(scratchUb.length * 2, docCount);
+      scratchUb = new Float64Array(cap);
+      scratchSeen = new Uint8Array(cap);
+    }
+    scratchSeen.fill(0, 0, docCount);
+
     const normMin = BM25_K1 * (1 - BM25_B + BM25_B / avgdl);
-    const ub = new Float64Array(docCount);
     for (let idx = 0; idx < docCount; idx++) {
-      ub[idx] = docScore(idx * stride, normMin);
+      scratchUb[idx] = docScore(idx * stride, normMin);
     }
 
-    const seen = new Uint8Array(docCount);
     const firstBatchSize = Math.min(docCount, Math.max(limit * 2, 32));
-    const firstBatch = topIndicesByUb(ub, docCount, firstBatchSize);
-    for (const idx of firstBatch) seen[idx] = 1;
+    const firstBatch = topIndicesByUb(scratchUb, docCount, firstBatchSize);
+    for (const idx of firstBatch) scratchSeen[idx] = 1;
     scoreBatch(firstBatch);
 
     let threshold = heap.length === limit ? (heap[0]?.score ?? 0) * (1 - 1e-12) : 0;
     const rest: number[] = [];
     for (let idx = 0; idx < docCount; idx++) {
-      if (seen[idx] === 0 && (ub[idx] ?? 0) >= threshold) rest.push(idx);
+      if (scratchSeen[idx] === 0 && (scratchUb[idx] ?? 0) >= threshold) rest.push(idx);
     }
     if (rest.length > 512) {
-      const secondBatch = topSubsetByUb(ub, rest, 256);
-      for (const idx of secondBatch) seen[idx] = 1;
+      const secondBatch = topSubsetByUb(scratchUb, rest, 256);
+      for (const idx of secondBatch) scratchSeen[idx] = 1;
       scoreBatch(secondBatch);
       threshold = heap.length === limit ? (heap[0]?.score ?? 0) * (1 - 1e-12) : 0;
       const filtered: number[] = [];
       for (const idx of rest) {
-        if (seen[idx] === 0 && (ub[idx] ?? 0) >= threshold) filtered.push(idx);
+        if (scratchSeen[idx] === 0 && (scratchUb[idx] ?? 0) >= threshold) filtered.push(idx);
       }
       scoreBatch(filtered);
     } else if (rest.length > 0) {
@@ -386,9 +576,7 @@ export function termIndex(db: DatabaseSync): TermIndex {
           postings: [],
         };
       }
-      const docs = selectDocsByPos.all(
-        JSON.stringify([...byPosition.keys()]),
-      ) as unknown as DocMetaRow[];
+      const docs = fetchDocsByPos([...byPosition.keys()]);
       const postings: Posting[] = [];
       for (const doc of docs) {
         const counts = byPosition.get(doc.position);

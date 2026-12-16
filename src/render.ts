@@ -118,7 +118,9 @@ function bounded(field: "id" | "scope", value: unknown, maxBytes: number): void 
 }
 
 export function frame(kind: RenderingKind, lines: readonly string[]): string {
-  return [`<${kind}>`, ...lines, `</${kind}>`].join("\n");
+  return lines.length === 0
+    ? `<${kind}>\n</${kind}>`
+    : `<${kind}>\n${lines.join("\n")}\n</${kind}>`;
 }
 
 /** Store order, newest first; memory id ascending breaks a tie, so the order is total. */
@@ -132,14 +134,14 @@ export function isSummary(memory: Memory): boolean {
   return memory.sources !== undefined;
 }
 
-function revisionKey(memoryId: MemoryId, revision: number): string {
-  return JSON.stringify([memoryId, revision]);
-}
-
 /** Trusted (owner and agent) memories first, then untrusted ones, keeping each group's order. */
 function trustedFirst(memories: readonly Memory[]): Memory[] {
-  const untrusted = (memory: Memory) => trustOf(memory) === "untrusted";
-  return [...memories.filter((m) => !untrusted(m)), ...memories.filter(untrusted)];
+  const trusted: Memory[] = [];
+  const untrusted: Memory[] = [];
+  for (const memory of memories) {
+    (trustOf(memory) === "untrusted" ? untrusted : trusted).push(memory);
+  }
+  return untrusted.length === 0 ? trusted : trusted.concat(untrusted);
 }
 
 const TRUST_RANK: Readonly<Record<Trust, number>> = { untrusted: 0, agent: 1, owner: 2 };
@@ -196,7 +198,9 @@ export function wakeOrder(memories: readonly Memory[]): Memory[] {
     else recent.push(memory);
   }
   summaries.sort((a, b) => TRUST_RANK[trustOf(b)] - TRUST_RANK[trustOf(a)] || newestFirst(a, b));
-  return [...pinned, ...trustedFirst([...recent, ...summaries, ...coveredMemories])];
+  const tail = trustedFirst(recent.concat(summaries, coveredMemories));
+  for (const memory of tail) pinned.push(memory);
+  return pinned;
 }
 
 /**
@@ -204,13 +208,17 @@ export function wakeOrder(memories: readonly Memory[]): Memory[] {
  * themselves, newest first, trusted before untrusted: a brief's summary slot.
  */
 export function briefSummaries(ranked: readonly Memory[], live: readonly Memory[]): Memory[] {
-  const shown = new Set(ranked.map((memory) => memory.id));
-  const keys = new Set(ranked.map((memory) => revisionKey(memory.id, memory.revision.number)));
+  if (ranked.length === 0 || live.length === 0) return [];
+  const shownRevisions = new Map<MemoryId, number>();
+  for (const memory of ranked) shownRevisions.set(memory.id, memory.revision.number);
   const covering = live
-    .filter((memory) => isSummary(memory) && !shown.has(memory.id))
-    .filter((memory) =>
-      (memory.sources ?? []).some((s) => keys.has(revisionKey(s.memoryId, s.revision))),
-    )
+    .filter((memory) => {
+      if (!isSummary(memory) || shownRevisions.has(memory.id)) return false;
+      for (const s of memory.sources ?? []) {
+        if (shownRevisions.get(s.memoryId) === s.revision) return true;
+      }
+      return false;
+    })
     .sort(newestFirst);
   return trustedFirst(covering);
 }
@@ -271,8 +279,14 @@ export function hasSufficientWakeCandidates(
   return false;
 }
 
+const FRAME_BYTES: Readonly<Record<RenderingKind, number>> = {
+  wake: utf8Bytes(frame("wake", [])),
+  brief: utf8Bytes(frame("brief", [])),
+  find: utf8Bytes(frame("find", [])),
+};
+
 export function frameBytes(kind: RenderingKind): number {
-  return utf8Bytes(frame(kind, []));
+  return FRAME_BYTES[kind];
 }
 
 /** The core's default egress filter: every rendering leaves as it is. */

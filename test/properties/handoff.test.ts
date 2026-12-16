@@ -23,6 +23,12 @@ cliTest("take leaves incomplete checkpoints and matching malformed revisions int
         ] as const) {
           write.run(revision, body);
           refused(box, ["handoff", "take", "--rev", revision], 3, "integrity");
+          refused(
+            box,
+            ["handoff", "save", "--rev", revision, "--agent", "claude", "overwrite"],
+            3,
+            "integrity",
+          );
           expect(read.get()).toEqual({ revision, body });
         }
       });

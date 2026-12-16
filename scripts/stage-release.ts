@@ -29,8 +29,7 @@ export interface StageInput {
 }
 
 export type StagePlan =
-  | { readonly archive: string; readonly distTag: string }
-  | { readonly problems: string[] };
+  { readonly archive: string; readonly distTag: string } | { readonly problems: string[] };
 
 export function archiveName(tag: string): string | undefined {
   const version = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(tag)?.[1];
