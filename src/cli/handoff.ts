@@ -187,6 +187,16 @@ function runHandoff(workspace: Workspace, request: Request) {
     let current: ReturnType<typeof snapshotOf>;
     let next: Checkpoint;
     if (action === "save") {
+      if (revision !== undefined) {
+        let old: Checkpoint;
+        try {
+          old = readCheckpoint(db, key);
+        } catch (error) {
+          if (error instanceof CliError && error.code === "not-found") throw conflict();
+          throw error;
+        }
+        if (old.revision !== revision) throw conflict();
+      }
       current = snapshotOf(tree);
       next = {
         revision: randomUUID(),
