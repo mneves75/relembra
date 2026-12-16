@@ -18,9 +18,9 @@
 # prd (produção) publishes that plan and nothing else, in docs/RELEASE.md's order: rechecks every
 # asset against plan.json, tags HEAD with the gate verdict, pushes the tag, creates the draft
 # release with every asset, downloads the draft's assets and checks them, reads GitHub's clock,
-# publishes, follows the release.yml run and binds the staged npm archive to the release's by its
-# sha1, dispatches pages.yml and follows it, then downloads the published assets and checks them
-# again.
+# publishes, follows the release.yml run and checks the staged npm archive's SHA-1 and exact
+# dist-tag against the retained package. Only then does it dispatch pages.yml, follow that run
+# and check the published assets again.
 # published.json holds what the evidence record needs. Until the release is published every step
 # can be undone, and a failure prints the commands that undo it; after it, a failure is reported
 # and nothing is undone, because a published release is immutable.
