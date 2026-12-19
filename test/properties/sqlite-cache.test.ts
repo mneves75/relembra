@@ -342,7 +342,7 @@ test("an upgrade after open prevents stale writes and close checkpoints", async 
   try {
     await forAll("sqlite-upgrade-after-open", 4, async (rng, seed) => {
       await upgradeWhileOpen(
-        join(dir.path, "store", `${seed}.db`),
+        join(dir.path, `store-${seed}`, "relembra.db"),
         MIGRATIONS.length + rng.between(1, 1000),
       );
     });

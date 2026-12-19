@@ -121,8 +121,9 @@ describe("the session-start hook fails open: whatever goes wrong, exit 0 and no 
     box = sandbox();
     const command = ok(box, ["init"]).hooks.claudeCode.hooks.SessionStart[0].hooks[0].command;
     expect(command).toContain('RELEMBRA_WAKE_BUDGET="$RELEMBRA_WAKE_BUDGET"');
-    for (let i = 0; i < 30; i++) {
-      ok(box, ["note", `Fact ${String(i).padStart(2, "0")}: ${"x".repeat(160)}`]);
+    // Exceed the byte budgets with multibyte text and few CLI startups on Windows.
+    for (let i = 0; i < 8; i++) {
+      ok(box, ["note", `Fact ${i}: ${"á".repeat(130)}`]);
     }
     const full = JSON.parse(run(box, ["hook"]).stdout).hookSpecificOutput
       .additionalContext as string;
