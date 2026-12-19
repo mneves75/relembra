@@ -2,13 +2,14 @@
  * Interleavings of an open of a rollback-journal store with another process that converts it to
  * WAL and commits a newer schema, shared by the Bun tests and the Node smoke test.
  */
+import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import { openSqliteStore } from "relembra/sqlite";
+import { openSqliteStore, SchemaTooNewError } from "relembra/sqlite";
 import { MIGRATIONS } from "../src/sqlite/migrations.js";
 import { selfKilled } from "./platform-support.js";
 
@@ -88,4 +89,36 @@ export async function openDuringUpgrade(
     DatabaseSync.prototype.exec = exec;
   }
   return { before, after: hashes(), refusal };
+}
+
+/** A peer upgrades after this handle has already committed a valid write. */
+export async function upgradeWhileOpen(path: string, future: number): Promise<void> {
+  const store = openSqliteStore({ path });
+  try {
+    const expose = (id: string) =>
+      store.recordExposure({ carrier: { id, kind: "mcp" }, at: 1, memoryIds: ["m"] });
+    await expose("before");
+    await store.transaction(async () => {});
+    const peer = new DatabaseSync(path);
+    try {
+      peer.prepare("INSERT INTO schema_version VALUES (?, 0)").run(future);
+    } finally {
+      peer.close();
+    }
+    const wal = `${path}-wal`;
+    const mainBefore = readFileSync(path);
+    const walBefore = readFileSync(wal);
+    await assert.rejects(
+      store.transaction(async () => assert.fail("entered stale transaction")),
+      SchemaTooNewError,
+    );
+    await assert.rejects(expose("after"), SchemaTooNewError);
+    await assert.rejects(store.backup(`${path}.backup`), SchemaTooNewError);
+    assert.equal(existsSync(`${path}.backup`), false);
+    await store.close();
+    assert.ok(readFileSync(path).equals(mainBefore));
+    assert.ok(readFileSync(wal).equals(walBefore));
+  } finally {
+    await store.close();
+  }
 }

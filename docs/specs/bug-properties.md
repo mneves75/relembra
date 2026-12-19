@@ -27,6 +27,7 @@ mutation and printed a replayable seed. Every mutation was run again on the fina
 
 | Bug (ref) | Invariant | Test (file › name) | Mutation | Fails without fix |
 | --- | --- | --- | --- | --- |
+| Peer upgraded an open SQLite store (beta.21) | Stale writes and backups are refused, main file and WAL survive close | sqlite-cache › an upgrade after open | Original unguarded transaction entered the callback | Yes |
 | Guard skipped an assignment whose quote never closes (bf090d9, beta.12) | A secret name, `=`, an opening quote and a secret value with no closing quote is `credential` | guard › a secret after an opening quote that never closes is a credential | skip unclosed quotes | yes |
 | Guard cut an unquoted value at an embedded quote (bf090d9, beta.12) | `name=ab"<secret>` is `credential` | guard › a quote inside an unquoted secret does not cut the value short | end the unquoted value at a quote | yes |
 | Guard flagged ordinary URLs and colon-structured names (bf090d9, beta.12) | URLs and `a:b:c` names whose segments are short or mixed are not refused | guard › a URL or colon-structured name with short segments is not a credential | URL branch off; colon branch off | yes; yes |

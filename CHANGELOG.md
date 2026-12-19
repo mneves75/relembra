@@ -5,6 +5,25 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0-beta.21] - 2026-12-18
+
+### Upgrading from npm beta.15
+
+- Stop older clients and back up the database before upgrading. Postgres schema 4
+  widens revision numbers and can rewrite the memories table under an exclusive
+  lock. Allow time and disk space for the rewrite. Older clients refuse schema 4.
+- If you use the optional `@earendil-works/pi-durable` peer, install exactly
+  `1.10.0` and use a nonblank host namespace of at most 495 UTF-8 bytes.
+
+### Changes since beta.20
+
+- Refuse stale SQLite writes and backup publication after another handle upgrades the
+  schema. Preserve an observed newer WAL at close. Stop older processes before upgrading.
+- Share one SQLite snapshot helper for ranked reads. Count matches per posting list,
+  reuse stem results and skip stem reads for terms present exactly in every document.
+- Run three test shards per Windows architecture, keeping both required checks.
+- Update the MCP test client, Bun types, TypeScript and the development lockfile.
+
 ## [1.0.0-beta.20] - 2026-12-16
 
 ### Upgrading from beta.15

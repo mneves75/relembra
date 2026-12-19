@@ -598,7 +598,7 @@ export function openDatabase(
  * -shm, which neither checkpoints nor deletes anything when it closes) holds the WAL open while
  * the writable one closes, and closes after it.
  */
-function closeKeepingWal(db: DatabaseSync, path: string): void {
+export function closeKeepingWal(db: DatabaseSync, path: string): void {
   let holder: DatabaseSync | undefined;
   try {
     holder = new DatabaseSync(`${pathToFileURL(path).href}?mode=ro&readonly_shm=1`, {

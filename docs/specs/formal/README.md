@@ -50,9 +50,11 @@ below are everystate's own counts, from that command with each config.
 | `ErasureDelivery-postgres.cfg` | pass | 5,074 / 1,874 | 22 |
 | `ErasureDelivery-unlocked.cfg` | `OutboxNamesEveryCarrier` violated (control, exit 12) | 129 / 78 | 7 |
 | `ErasureDelivery-concurrent.cfg` | `NoConcurrentSend` violated (documented, exit 12) | 142 / 97 | 8 |
-| `SqliteOpen.cfg` | `NeverTouchNewer` violated: the bug below (exit 12) | 1,956 / 861 | 10 |
-| `SqliteOpen-fixed.cfg` | pass | 6,130 / 2,333 | 20 |
-| `SqliteOpen-open-store.cfg` | `OpenStoreNeverTouchesNewer` violated (known limit, exit 12) | 396 / 209 | 12 |
+| `SqliteOpen.cfg` | `NeverTouchNewer` violated (control, exit 12) | 1,966 / 861 | 10 |
+| `SqliteOpen-fixed.cfg` | pass | 6,415 / 2,296 | 20 |
+| `SqliteOpen-open-store.cfg` | pass | 424 / 213 | 13 |
+| `SqliteOpen-stale-write.cfg` | `OpenStoreNeverTouchesNewer` violated (control, exit 12) | 383 / 201 | 11 |
+| `SqliteOpen-stale-close.cfg` | `OpenStoreNeverTouchesNewer` violated (control, exit 12) | 407 / 209 | 12 |
 | `TransferReplay.cfg` | pass | 480,258 / 56,708 | 10 |
 | `TransferReplay-no-await.cfg` | `NoLiveOverAwaitingTombstone` violated (control, exit 12) | 37 / 37 | 3 |
 | `WalScrub.cfg` | pass | 49,219 / 15,282 | 30 |
@@ -169,7 +171,7 @@ One memory, two carriers (one reader each) and two concurrent deliverers. A reda
 memories reads every exposure under the same lock in one transaction, so a single memory covers
 the ordering argument. The `Lock` constant selects the store:
 
-- `"sqlite"`: the exposure insert is one autocommit statement that waits for the write lock, which
+- `"sqlite"`: the exposure transaction waits for the same writer lock, which
   the redaction holds from `BEGIN IMMEDIATE` to commit. The tombstone check is a later statement.
   The count read before the insert is not modeled. Exposure rows are never deleted, so the count
   can only make the insert skip rows that exist for good.
@@ -249,13 +251,19 @@ the main file and WAL bytes are unchanged, and that the next open refuses the fi
 `SchemaTooNewError`. It fails without the fix, because the WAL is gone and the main file has
 changed, and passes with it.
 
-### Known limit, not fixed
+### A peer upgrades an open store
 
-A store that opened checks the schema version only at open. If a newer relembra migrates the file
-while this store is open and then goes away, this store's later writes, or its close (which
-checkpoints), change a file that now holds a newer schema. `SqliteOpen-open-store.cfg` shows this
-in 12 states. Fixing it needs a version check in every write transaction. That is a design
-decision, outside the scope of this change.
+`WriteOpened` represents a schema check and mutation under the same writer lock.
+A stale handle cannot enter the caller's transaction, insert exposures, clear scrub
+marks or publish a backup after the upgrade commits. At close, a handle observing a
+newer schema uses a read-only holder to preserve the WAL. Removing either guard
+independently violates `OpenStoreNeverTouchesNewer` in EveryState 0.4.13.
+
+The close step assumes the upgrade is visible by the final check and the holder can
+open. SQLite cannot run a checkpoint inside the writer transaction. A migration
+between a version read and a checkpoint or native close remains outside the model.
+Stop old processes before upgrading. The Bun property and Node smoke test compare
+the main file and WAL byte for byte after a peer has committed.
 
 ## M6: transfer replay (`TransferReplay.tla`)
 

@@ -22,7 +22,7 @@ import { createMemoryStore, storeConformanceCases } from "relembra/testing";
 import { createOwnerOnly, OWNER_MODES, openDatabase, walInHeader } from "../src/sqlite/database.js";
 import { MIGRATIONS } from "../src/sqlite/migrations.js";
 import { windowsSid, windowsTool } from "./platform-support.js";
-import { INTERLEAVINGS, openDuringUpgrade } from "./sqlite-race-support.js";
+import { INTERLEAVINGS, openDuringUpgrade, upgradeWhileOpen } from "./sqlite-race-support.js";
 import { sqliteTarget, tempDir } from "./sqlite-support.js";
 
 /** A schema version newer than this relembra supports. */
@@ -312,4 +312,13 @@ test("under node an export imports into an empty store, and an OptMem log import
     skipped: 6,
     refused: [],
   });
+});
+
+test("under node an upgrade after open prevents stale writes and close checkpoints", async () => {
+  const dir = tempDir();
+  try {
+    await upgradeWhileOpen(join(dir.path, "store", "store.db"), FUTURE);
+  } finally {
+    dir.remove();
+  }
 });

@@ -1,6 +1,6 @@
 # relembra storage format
 
-Status: event formats 1 and 2, SQLite schema version 6, Postgres schema version 4. Source version 1.0.0-beta.20.
+Status: event formats 1 and 2, SQLite schema version 6, Postgres schema version 4. Source version 1.0.0-beta.21.
 
 This document is the contract for what relembra stores. A reader that follows it needs no
 relembra code.
@@ -23,7 +23,9 @@ Two numbers version the data, and they change independently.
 - **Schema version** (the `schema_version` table): the layout of the SQLite file.
   - Migrations move forward only.
   - relembra refuses a file whose schema version is newer than it supports, and leaves the
-    file untouched.
+    file untouched. Already-open handles check again under the writer lock. A handle
+    that observes a newer version at close preserves the WAL. Stop older processes
+    before upgrades, because a close or checkpoint can race a migration.
 
 ## Events
 
