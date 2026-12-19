@@ -5,6 +5,13 @@ Dated entries, newest first. Keep out secrets, local paths, private names and se
 the repository is public. Code and procedure live in their own files; this file holds only what
 those files cannot say: the mistake, the dead end, the thing that turned out to matter.
 
+## 2026-12-19: scratch buffer reallocation during indexed assignment
+
+- JavaScript evaluates the target object (`scratchCounts`) before the computed index expression.
+  Never call a function that can grow and replace a typed-array scratch buffer inside its own
+  index expression; bind `const idx = getOrAddDocIdx(...)` first, and exercise fresh handles
+  across the initial capacity boundary in property tests.
+
 ## 2026-12-18: SQLite and build checks
 
 - A version check before waiting for the write lock leaves a migration window. Check after

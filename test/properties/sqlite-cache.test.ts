@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createRelembra, type Memory, type Principal } from "relembra";
-import { rank } from "../../src/ranking.js";
+import { parseQuery, rank } from "../../src/ranking.js";
 import { openSqliteStore } from "../../src/sqlite/index.js";
 import { MIGRATIONS } from "../../src/sqlite/migrations.js";
+import { TERM_INDEX_SQL, termIndex } from "../../src/sqlite/term-index.js";
 import { createMemoryStore } from "../../src/testing/memory-store.js";
 import { upgradeWhileOpen } from "../sqlite-race-support.js";
 import { tempDir } from "../sqlite-support.js";
@@ -370,4 +371,139 @@ test("universal exact matches preserve the scores of other terms sharing their s
     await store.close();
     dir.remove();
   }
+});
+
+describe("SQLite term-index scratch buffer growth (C2-TERM-1)", () => {
+  const memoryFor = (id: string, scope: string, seq: number, text: string): Memory => ({
+    id,
+    scope,
+    seq,
+    pinned: false,
+    notedAt: 1_700_000_000_000 + seq,
+    revision: { number: 1, text, at: 1_700_000_000_000 + seq, provenance: { ...provenance, opId: id } },
+  });
+
+  test("fresh handle preserves doc 129 best match across 8-term growth and brief, and doc 1025 for 1 term", async () => {
+    const dir = tempDir();
+    const dbPath = join(dir.path, "store", "grow.db");
+    const terms8 = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"];
+    const query8 = terms8.join(" ");
+    let bestId = "";
+    let live8: readonly Memory[] = [];
+
+    const writerStore = openSqliteStore({ path: dbPath });
+    try {
+      const api = createRelembra({ store: writerStore, policy: () => owner });
+      const withoutAlpha = terms8.slice(1).join(" ");
+      for (let i = 1; i <= 135; i++) {
+        // Docs 1..128 fill floor(2048 / (2 * 8)) = 128 slots on term 0 ("alpha").
+        // Doc 129 triggers buffer growth and has higher term-0 frequency so it is #1 in rank().
+        // Docs 130..135 omit "alpha", giving term 0 higher IDF than terms 1..7 so losing it drops doc 129 past top 10.
+        const text = i === 129 ? `alpha alpha ${query8}` : i < 129 ? query8 : withoutAlpha;
+        const created = await api.note(null, { scope: SCOPE, text, provenance });
+        if (i === 129) bestId = created.id;
+      }
+      live8 = await writerStore.liveMemories({ scopes: [SCOPE] });
+    } finally {
+      await writerStore.close();
+    }
+
+    const expected8 = rank(query8, live8).slice(0, 10);
+    expect(expected8[0]?.memory.id).toBe(bestId);
+
+    // Reopen a fresh handle so scratchCounts starts at 2,048 slots (as every CLI invocation does).
+    const freshStore = openSqliteStore({ path: dbPath });
+    try {
+      const api = createRelembra({ store: freshStore, policy: () => owner });
+      const hits = await api.find(null, { query: query8, scope: SCOPE, limit: 10 });
+      expect(hits.map((h) => h.memory.id)).toEqual(expected8.map((h) => h.memory.id));
+      expect(hits.map((h) => h.score)).toEqual(expected8.map((h) => h.score));
+      const brief = await api.brief(null, { topic: query8, scope: SCOPE, budgetBytes: 9500 });
+      expect(brief.memoryIds[0]).toBe(bestId);
+    } finally {
+      await freshStore.close();
+      dir.remove();
+    }
+
+    // 1-term growth boundary: doc 1,025 sits on floor(2048 / 2) + 1.
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec(TERM_INDEX_SQL);
+      const idx = termIndex(db);
+      const docs: Memory[] = [];
+      db.exec("BEGIN");
+      for (let i = 1; i <= 1030; i++) {
+        const mem = memoryFor(`m${i}`, SCOPE, i, "alpha");
+        docs.push(mem);
+        idx.add(i, { id: mem.id, scope: mem.scope, seq: mem.seq, text: mem.revision.text });
+      }
+      db.exec("COMMIT");
+      const parsed = parseQuery("alpha");
+      const expected = rank("alpha", docs);
+      const actual = idx.findTop([SCOPE], parsed.terms, parsed.keepStopWords, 2000);
+      expect(actual.map((h) => h.memoryId)).toEqual(expected.map((h) => h.memory.id));
+      expect(actual.map((h) => h.score)).toEqual(expected.map((h) => h.score));
+    } finally {
+      db.close();
+    }
+  });
+
+  test("seeded fresh termIndex handles match rank() across multi-scope buffer growths", async () => {
+    const vocab = [
+      "alpha",
+      "beta",
+      "gamma",
+      "delta",
+      "epsilon",
+      "zeta",
+      "eta",
+      "theta",
+      "iota",
+      "kappa",
+      "lambda",
+      "mu",
+    ];
+    await forAll("sqlite-term-index-grow", 16, async (rng) => {
+      const db = new DatabaseSync(":memory:");
+      try {
+        db.exec(TERM_INDEX_SQL);
+        const writer = termIndex(db);
+        const termCount = rng.between(8, 12);
+        const queryTerms = vocab.slice(0, termCount);
+        const query = queryTerms.join(" ");
+        const docCount = rng.between(135, 160);
+        const docs: Memory[] = [];
+        db.exec("BEGIN");
+        for (let i = 1; i <= docCount; i++) {
+          const scope = rng.bool() ? SCOPE : OTHER_SCOPE;
+          const words: string[] = [];
+          for (let w = 0; w < termCount; w++) {
+            const repeats = rng.int(10) === 0 ? rng.between(2, 4) : rng.int(4) === 0 ? 0 : 1;
+            for (let r = 0; r < repeats; r++) words.push(queryTerms[w] as string);
+          }
+          if (words.length === 0) words.push(queryTerms[0] as string);
+          const text = words.join(" ");
+          const mem = memoryFor(`d${i}`, scope, i, text);
+          docs.push(mem);
+          writer.add(i, { id: mem.id, scope: mem.scope, seq: mem.seq, text });
+        }
+        db.exec("COMMIT");
+
+        // Create a fresh termIndex instance so scratchCounts starts at 2,048 slots.
+        const reader = termIndex(db);
+        const parsed = parseQuery(query);
+        const expected = rank(query, docs);
+        const actual = reader.findTop(
+          [SCOPE, OTHER_SCOPE],
+          parsed.terms,
+          parsed.keepStopWords,
+          docCount,
+        );
+        expect(actual.map((h) => h.memoryId)).toEqual(expected.map((h) => h.memory.id));
+        expect(actual.map((h) => h.score)).toEqual(expected.map((h) => h.score));
+      } finally {
+        db.close();
+      }
+    });
+  });
 });
