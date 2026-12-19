@@ -24,6 +24,7 @@ EXTENDS Naturals, FiniteSets
 
 CONSTANTS
   Procs,          \* our relembra processes
+  GuardWrites, GuardClose,
   FixedFailClose  \* TRUE: a failed open closes keeping the WAL (the fix), except after
                   \* a failed owner-only check
 
@@ -43,7 +44,7 @@ VARIABLES
   loose,    \* the files fail checkOwnerOnly (mode, owner or type)
   commits,  \* ghost: migration commits by our processes
   touched,  \* ghost: a refused or failed open of ours changed a file at version New
-  touchedByOpen \* ghost: closing a store of ours that had opened changed such a file
+  touchedByOpen \* ghost: an open store wrote or checkpointed a newer file
 
 vars == <<ver, mainVer, mode, conns, lock, pc, nState, loose, commits, touched, touchedByOpen>>
 
@@ -161,12 +162,20 @@ RefuseKeep(p) ==
   /\ Go(p, "refused")
   /\ UNCHANGED <<ver, mode, lock, nState, loose, commits, touchedByOpen>>
 
-(* An open store is closed by its host. Its close is outside NeverTouchNewer: the store *)
-(* checks the version only when it opens (README, M3).                                 *)
+(* The version check and the mutation share BEGIN IMMEDIATE. The newer *)
+(* writer cannot commit between them, so one step represents both. *)
+WriteOpened(p) ==
+  /\ pc[p] = "opened" /\ lock = "none"
+  /\ touchedByOpen' = (touchedByOpen \/ (~GuardWrites /\ ver = New))
+  /\ UNCHANGED <<ver, mainVer, mode, conns, lock, pc, nState, loose, commits, touched>>
+
+(* A close checks the visible version and holds a read-only connection *)
+(* if it is newer. This models a completed upgrade before close, not a *)
+(* racing upgrade between the final version read and SQLite's close. *)
 CloseOpened(p) ==
   /\ pc[p] = "opened"
   /\ conns' = conns \ {p}
-  /\ IF conns' = {} /\ mode = "wal"
+  /\ IF conns' = {} /\ mode = "wal" /\ ~(GuardClose /\ ver = New)
        THEN /\ mainVer' = ver
             /\ touchedByOpen' = (touchedByOpen \/ (ver = New /\ mainVer # ver))
        ELSE UNCHANGED <<mainVer, touchedByOpen>>
@@ -212,7 +221,7 @@ Next ==
   \/ \E p \in Procs :
        \/ Probe(p) \/ SwitchVerified(p) \/ OpenAndCheck(p) \/ Pragmas(p)
        \/ MigrateBegin(p) \/ MigrateCommit(p) \/ Checks(p) \/ FailClose(p)
-       \/ RefuseKeep(p) \/ CloseOpened(p)
+       \/ RefuseKeep(p) \/ WriteOpened(p) \/ CloseOpened(p)
   \/ NOpen \/ NBegin \/ NCommit \/ NCrash \/ NClose
   \/ Done
 
@@ -228,8 +237,6 @@ TypeOK ==
 (* This relembra never changes a file that holds a newer schema on a refused or failed open. *)
 NeverTouchNewer == ~touched
 
-(* Not part of the fix: a store that opened and is closed after a newer relembra migrated *)
-(* the file and went away checkpoints its WAL (SqliteOpen-open-store.cfg shows it).     *)
 OpenStoreNeverTouchesNewer == ~touchedByOpen
 
 (* The migration to Cur is committed at most once, however many processes open the file. *)

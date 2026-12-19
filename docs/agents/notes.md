@@ -5,6 +5,13 @@ Dated entries, newest first. Keep out secrets, local paths, private names and se
 the repository is public. Code and procedure live in their own files; this file holds only what
 those files cannot say: the mistake, the dead end, the thing that turned out to matter.
 
+## 2026-12-18: SQLite and build checks
+
+- A version check before waiting for the write lock leaves a migration window. Check after
+  acquiring the lock. Compare both the main file and the WAL after closing the stale handle.
+- Bun 1.5.0 emits different JavaScript for both site bundles. Update the compiler and the
+  generated assets together only when all test runners can reproduce the same bytes.
+
 ## 2026-12-15: publication candidates
 
 - Keep Git discovery out of open-stdin timing checks. Two Git subprocesses can together

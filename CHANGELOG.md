@@ -5,6 +5,15 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0-beta.21] - 2026-12-18
+
+- Refuse stale SQLite writes and backup publication after another handle upgrades the
+  schema. Preserve an observed newer WAL at close. Stop older processes before upgrading.
+- Share one SQLite snapshot helper for ranked reads. Count matches per posting list,
+  reuse stem results and skip stem reads for terms present exactly in every document.
+- Run three test shards per Windows architecture, keeping both required checks.
+- Update the MCP test client, Bun types, TypeScript and the development lockfile.
+
 ## [1.0.0-beta.20] - 2026-12-16
 
 ### Upgrading from beta.15

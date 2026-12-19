@@ -4,8 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createRelembra, type Memory, type Principal } from "relembra";
+import { rank } from "../../src/ranking.js";
 import { openSqliteStore } from "../../src/sqlite/index.js";
+import { MIGRATIONS } from "../../src/sqlite/migrations.js";
 import { createMemoryStore } from "../../src/testing/memory-store.js";
+import { upgradeWhileOpen } from "../sqlite-race-support.js";
+import { tempDir } from "../sqlite-support.js";
 import { OTHER_SCOPE, provenance, SCOPE } from "../support.js";
 import { forAll, type Gen } from "./support.js";
 
@@ -331,4 +335,39 @@ describe("SQLite scope cache and batch-fetcher equivalence", () => {
       }
     });
   });
+});
+
+test("an upgrade after open prevents stale writes and close checkpoints", async () => {
+  const dir = tempDir();
+  try {
+    await forAll("sqlite-upgrade-after-open", 4, async (rng, seed) => {
+      await upgradeWhileOpen(
+        join(dir.path, "store", `${seed}.db`),
+        MIGRATIONS.length + rng.between(1, 1000),
+      );
+    });
+  } finally {
+    dir.remove();
+  }
+});
+
+test("universal exact matches preserve the scores of other terms sharing their stem", async () => {
+  const dir = tempDir();
+  const store = openSqliteStore({ path: join(dir.path, "store", "terms.db") });
+  try {
+    const api = createRelembra({ store, policy: () => owner });
+    await forAll("sqlite-universal-exact", 12, async (rng) => {
+      const text = rng.bool() ? "agent agents" : "agent deployment";
+      await api.note(null, { scope: SCOPE, text, provenance });
+      const live = await store.liveMemories({ scopes: [SCOPE] });
+      for (const query of ["agents agent", "agent agents", "agent"]) {
+        expect(await api.find(null, { query, limit: 100 })).toEqual(
+          rank(query, live).slice(0, 100),
+        );
+      }
+    });
+  } finally {
+    await store.close();
+    dir.remove();
+  }
 });

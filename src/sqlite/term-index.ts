@@ -214,8 +214,6 @@ export function termIndex(db: DatabaseSync): TermIndex {
 
   // Synchronous scratch buffers reused across calls; findTopWithMatched never awaits or re-enters.
   let scratchCounts = new Int32Array(256 * 8);
-  let scratchExactDf = new Int32Array(32);
-  let scratchStemDf = new Int32Array(32);
   let scratchExactIdf = new Float64Array(32);
   let scratchStemIdf = new Float64Array(32);
   let scratchUb = new Float64Array(256);
@@ -247,14 +245,10 @@ export function termIndex(db: DatabaseSync): TermIndex {
     if (totalLength === 0) return { hits: [], matchedPositions: [] };
     const avgdl = totalLength / n;
 
-    if (termCount > scratchExactDf.length) {
-      scratchExactDf = new Int32Array(termCount);
-      scratchStemDf = new Int32Array(termCount);
+    if (termCount > scratchExactIdf.length) {
       scratchExactIdf = new Float64Array(termCount);
       scratchStemIdf = new Float64Array(termCount);
     }
-    scratchExactDf.fill(0, 0, termCount);
-    scratchStemDf.fill(0, 0, termCount);
 
     const stride = termCount * 2;
     if (scratchHtKeys.length === 0) {
@@ -342,92 +336,39 @@ export function termIndex(db: DatabaseSync): TermIndex {
       return overflowMap?.get(position);
     };
 
-    const hasDuplicates = (readKey: (term: QueryTerm) => string): boolean => {
-      for (let i = 1; i < termCount; i++) {
-        const key = readKey(terms[i] as QueryTerm);
-        for (let j = 0; j < i; j++) {
-          if (readKey(terms[j] as QueryTerm) === key) return true;
+    // Read each posting list once. Distinct terms may share a stem, so
+    // reuse its first column and document frequency in every matching slot.
+    const scan = (form: number, key: string, column: number): number => {
+      let df = 0;
+      for (const scope of scopes) {
+        const rows = stmt.all(scope, form, key) as unknown as PostingCountRow[];
+        df += rows.length;
+        for (const row of rows) {
+          scratchCounts[getOrAddDocIdx(row.position) * stride + column] = row.c;
         }
       }
-      return false;
+      return df;
     };
-
-    const scanDistinct = (
-      form: number,
-      readKey: (term: QueryTerm) => string,
-      offset: number,
-      dfArr: Int32Array,
-    ) => {
-      for (let i = 0; i < termCount; i++) {
-        const term = terms[i];
-        if (term === undefined) continue;
-        const key = readKey(term);
-        for (const scope of scopes) {
-          for (const row of stmt.all(scope, form, key) as unknown as PostingCountRow[]) {
-            const idx = getOrAddDocIdx(row.position);
-            scratchCounts[idx * stride + offset + i] = row.c;
-            dfArr[i] = (dfArr[i] ?? 0) + 1;
-          }
+    const idf = (df: number) => Math.log(1 + (n - df + 0.5) / (df + 0.5));
+    const firstStem = new Map<string, number>();
+    for (const [i, term] of terms.entries()) {
+      const df = scan(EXACT, term.exact, i);
+      scratchExactIdf[i] = idf(df);
+      // Exact matches take precedence for this term in every document.
+      if (df === n) continue;
+      const first = firstStem.get(term.stem);
+      if (first === undefined) {
+        firstStem.set(term.stem, i);
+        scratchStemIdf[i] = idf(scan(STEM, term.stem, termCount + i));
+      } else {
+        scratchStemIdf[i] = scratchStemIdf[first] as number;
+        for (let base = termCount; base < positions.length * stride; base += stride) {
+          scratchCounts[base + i] = scratchCounts[base + first] as number;
         }
       }
-    };
-
-    const scanGrouped = (
-      form: number,
-      readKey: (term: QueryTerm) => string,
-      offset: number,
-      dfArr: Int32Array,
-    ) => {
-      const groups = new Map<string, number[]>();
-      for (let i = 0; i < termCount; i++) {
-        const term = terms[i];
-        if (term === undefined) continue;
-        const key = readKey(term);
-        const list = groups.get(key);
-        if (list === undefined) groups.set(key, [i]);
-        else list.push(i);
-      }
-      for (const [key, indices] of groups) {
-        const singleIdx = indices.length === 1 ? indices[0] : undefined;
-        for (const scope of scopes) {
-          for (const row of stmt.all(scope, form, key) as unknown as PostingCountRow[]) {
-            const idx = getOrAddDocIdx(row.position);
-            const rowBase = idx * stride + offset;
-            const c = row.c;
-            if (singleIdx !== undefined) {
-              scratchCounts[rowBase + singleIdx] = c;
-              dfArr[singleIdx] = (dfArr[singleIdx] ?? 0) + 1;
-            } else {
-              for (const ti of indices) {
-                scratchCounts[rowBase + ti] = c;
-                dfArr[ti] = (dfArr[ti] ?? 0) + 1;
-              }
-            }
-          }
-        }
-      }
-    };
-
-    if (termCount === 1 || !hasDuplicates((t) => t.exact)) {
-      scanDistinct(EXACT, (t) => t.exact, 0, scratchExactDf);
-    } else {
-      scanGrouped(EXACT, (t) => t.exact, 0, scratchExactDf);
     }
-    if (termCount === 1 || !hasDuplicates((t) => t.stem)) {
-      scanDistinct(STEM, (t) => t.stem, termCount, scratchStemDf);
-    } else {
-      scanGrouped(STEM, (t) => t.stem, termCount, scratchStemDf);
-    }
-
     const docCount = positions.length;
     if (docCount === 0) return { hits: [], matchedPositions: [] };
-
-    for (let i = 0; i < termCount; i++) {
-      const ed = scratchExactDf[i] ?? 0;
-      const sd = scratchStemDf[i] ?? 0;
-      scratchExactIdf[i] = Math.log(1 + (n - ed + 0.5) / (ed + 0.5));
-      scratchStemIdf[i] = Math.log(1 + (n - sd + 0.5) / (sd + 0.5));
-    }
 
     const docScore = (base: number, norm: number): number => {
       let total = 0;

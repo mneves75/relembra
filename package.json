@@ -1,6 +1,6 @@
 {
   "name": "relembra",
-  "version": "1.0.0-beta.20",
+  "version": "1.0.0-beta.21",
   "description": "A curated, scoped, bounded, durable, erasable and measured memory for AI agents.",
   "license": "MIT",
   "author": "mneves75",
@@ -92,9 +92,9 @@
     "@earendil-works/chord": "1.10.0",
     "@earendil-works/pi-ai": "1.10.0",
     "@earendil-works/pi-durable": "1.10.0",
-    "@modelcontextprotocol/client": "2.5.0",
-    "@types/bun": "1.4.5",
-    "typescript": "7.0.2"
+    "@modelcontextprotocol/client": "2.6.0",
+    "@types/bun": "1.5.0",
+    "typescript": "7.1.2"
   },
   "overrides": {
     "jose": "6.3.1",

@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 interface WorkflowJob {
   readonly name?: string;
+  readonly "runs-on"?: string;
   readonly if?: string;
   readonly env?: Readonly<Record<string, string>>;
   readonly steps?: readonly {
@@ -93,29 +94,35 @@ describe("contract: ci.yml required checks and DAG", () => {
     expect(new Set(expanded).size).toBe(expanded.length);
   });
 
-  test("Windows ARM runs both shards and its required check fails closed", () => {
-    const { jobs } = loadWorkflow();
-    const arm = jobs["bun-windows-arm"];
-    expect(arm?.needs).toBe("cli-windows");
-    expect(arm?.env?.["SHARD"]).toBe(`\${{ matrix.shard }}`);
-    expect(arm?.strategy?.matrix?.["shard"]).toEqual(["1/2", "2/2"]);
-    expect(
-      arm?.steps?.some((step) => step.run?.includes('bun run test:all --shard="$SHARD"')),
-    ).toBe(true);
-    const check = jobs["bun-windows-arm-result"];
-    expect(check?.name).toBe("bun (windows-11-arm)");
-    expect(check?.needs).toBe("bun-windows-arm");
-    expect(check?.if).toBe("always()");
-    expect(check?.steps?.[0]?.env?.["RESULT"]).toBe(`\${{ needs.bun-windows-arm.result }}`);
-    expect(check?.steps?.[0]?.run).toBe('test "$RESULT" = success');
-  });
+  for (const [job, os, platform] of [
+    ["bun-windows", "windows-latest", "windows-x64"],
+    ["bun-windows-arm", "windows-11-arm", "windows-aarch64"],
+  ] as const) {
+    test(`${os} runs every shard and its required check fails closed`, () => {
+      const { jobs } = loadWorkflow();
+      const tests = jobs[job];
+      expect(tests?.needs).toBe("cli-windows");
+      expect(tests?.["runs-on"]).toBe(os);
+      expect(tests?.env?.["PLATFORM"]).toBe(platform);
+      expect(tests?.env?.["SHARD"]).toBe(`\${{ matrix.shard }}`);
+      expect(tests?.strategy?.matrix?.["shard"]).toEqual(["1/3", "2/3", "3/3"]);
+      expect(
+        tests?.steps?.some((step) => step.run?.includes('bun run test:all --shard="$SHARD"')),
+      ).toBe(true);
+      const check = jobs[`${job}-result`];
+      expect(check?.name).toBe(`bun (${os})`);
+      expect(check?.needs).toBe(job);
+      expect(check?.if).toBe("always()");
+      expect(check?.steps?.[0]?.env?.["RESULT"]).toBe(`\${{ needs.${job}.result }}`);
+      expect(check?.steps?.[0]?.run).toBe('test "$RESULT" = success');
+    });
+  }
 
-  test("Unix test jobs depend only on cli-unix, Windows test jobs on cli-windows, attest on both", () => {
+  test("Unix test jobs depend only on cli-unix, attest on both", () => {
     const { jobs } = loadWorkflow();
     expect(jobs["bun-linux"]?.needs).toBe("cli-unix");
     expect(jobs["bun-macos"]?.needs).toBe("cli-unix");
     expect(jobs["bun-linux-arm"]?.needs).toBe("cli-unix");
-    expect(jobs["bun-windows"]?.needs).toBe("cli-windows");
     expect(jobs["attest"]?.needs).toEqual(["cli-unix", "cli-windows"]);
   });
 });

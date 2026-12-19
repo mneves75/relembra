@@ -29,6 +29,7 @@ import {
 } from "../render.js";
 import {
   checkBusyTimeout,
+  closeKeepingWal,
   createOwnerOnly,
   isBusy,
   OWNER_MODES,
@@ -37,6 +38,7 @@ import {
   StoreBusyError,
   StoreFileTypeError,
 } from "./database.js";
+import { MIGRATIONS, SchemaTooNewError } from "./migrations.js";
 import { createPosBatchFetcher, type LazyStatement, lazyStmt, termIndex } from "./term-index.js";
 
 export {
@@ -46,7 +48,7 @@ export {
   StoreFileTypeError,
   StoreUnverifiedError,
 } from "./database.js";
-export { SchemaTooNewError } from "./migrations.js";
+export { SchemaTooNewError };
 
 export interface SqliteStoreOptions {
   /**
@@ -114,7 +116,7 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
     );
     db.exec("PRAGMA busy_timeout = 0");
   } catch (error) {
-    db.close();
+    closeKeepingWal(db, path);
     if (isBusy(error)) throw new StoreBusyError(busyTimeoutMs, { cause: error });
     throw error;
   }
@@ -161,18 +163,44 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
     selectLive,
     selectLiveSummaries,
     selectLiveSummariesOne,
-    selectBadMetadataByPositions,
     fetchBadMetadataByPositions,
     selectBadLiveMetaOne,
     selectBadSummary,
     selectBadSummaryOne,
     selectWakeTopByScope,
     selectWakeScanByScope,
-    selectMemoriesByPositions,
     fetchMemoriesByPositions,
     selectDataVersion,
     vacuumInto,
   } = prepared;
+
+  // A peer can migrate an already-open store. Check inside the write lock so
+  // the version cannot change between the check and the mutation.
+  const versionRow = lazyStmt(db, "SELECT max(version) AS version FROM schema_version");
+  const checkVersion = () => {
+    const { version } = versionRow.get() as { version: number };
+    if (version > MIGRATIONS.length) throw new SchemaTooNewError(version, MIGRATIONS.length);
+  };
+  const beginWrite = () => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      checkVersion();
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  };
+  const writeStatement = (write: () => void) =>
+    withBusyRetry(busyTimeoutMs, () => {
+      beginWrite();
+      try {
+        write();
+        db.exec("COMMIT");
+      } catch (error) {
+        if (db.isTransaction) db.exec("ROLLBACK");
+        throw error;
+      }
+    });
 
   // One handle runs one thing at a time: a transaction's work can await, and anything else on
   // this connection meanwhile would join its transaction or read its uncommitted writes.
@@ -209,13 +237,13 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
           break;
         case "truncating":
           phase =
-            (await truncateWal(checkpoint, busyTimeoutMs)) && before !== undefined
+            (await truncateWal(checkpoint, busyTimeoutMs, checkVersion)) && before !== undefined
               ? "clearing_mark"
               : "checked";
           break;
         case "clearing_mark":
           try {
-            await withBusyRetry(busyTimeoutMs, () => clearScrub.run((before as ScrubRow).redacted));
+            await writeStatement(() => clearScrub.run((before as ScrubRow).redacted));
             phase = "retruncating";
           } catch {
             // `scrubbed` stays behind, and the next commit, close or open truncates again: harmless.
@@ -223,7 +251,7 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
           }
           break;
         case "retruncating":
-          await truncateWal(checkpoint, busyTimeoutMs);
+          await truncateWal(checkpoint, busyTimeoutMs, checkVersion);
           phase = "checked";
           break;
       }
@@ -295,6 +323,21 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
     queue = next.catch(() => undefined);
     return next;
   };
+  // Ranking and row loading must see one WAL snapshot, including on a busy retry.
+  const readSnapshot = <T>(read: () => T) =>
+    enqueue(() =>
+      withBusyRetry(busyTimeoutMs, () => {
+        db.exec("BEGIN");
+        try {
+          const result = read();
+          db.exec("COMMIT");
+          return result;
+        } catch (error) {
+          if (db.isTransaction) db.exec("ROLLBACK");
+          throw error;
+        }
+      }),
+    );
   const beginClose = (): Promise<void> => {
     if (handleState !== "open") return closing as Promise<void>;
     handleState = "closing";
@@ -302,6 +345,13 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
       try {
         await queue;
         const pending = (await maybeMarked()) && (await scrubWal());
+        try {
+          checkVersion();
+        } catch (error) {
+          closeKeepingWal(db, path);
+          if (error instanceof SchemaTooNewError && !pending) return;
+          throw error;
+        }
         db.close();
         if (pending) throw new WalScrubError(options.path);
       } finally {
@@ -315,7 +365,7 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
     transaction<T>(work: (tx: StoreTransaction) => Promise<T>): Promise<T> {
       return enqueue(async () => {
         localWriteGen += 1;
-        await withBusyRetry(busyTimeoutMs, () => db.exec("BEGIN IMMEDIATE"));
+        await withBusyRetry(busyTimeoutMs, beginWrite);
         let open = true;
         let redacting = false;
         const assertOpen = () => {
@@ -518,12 +568,9 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
         const { n } = (await withBusyRetry(busyTimeoutMs, () =>
           countExposed.get(carrier.id, ids),
         )) as { n: number };
-        // One autocommit statement: it waits for the write lock, so it commits either before a
-        // redaction's transaction begins (which then reads it) or after it commits.
+        // The insert and redaction share the same writer lock.
         if (n < memoryIds.length) {
-          await withBusyRetry(busyTimeoutMs, () =>
-            insertExposures.run(carrier.id, carrier.kind, at, ids),
-          );
+          await writeStatement(() => insertExposures.run(carrier.id, carrier.kind, at, ids));
         }
         const rows = (await withBusyRetry(busyTimeoutMs, () => selectTombstoned.all(ids))) as {
           id: string;
@@ -562,301 +609,229 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
         return Promise.resolve({ ranked: [], summaries: [] });
       }
       const single = unique.length === 1 ? unique[0] : undefined;
-      return enqueue(() =>
-        withBusyRetry(busyTimeoutMs, () => {
-          db.exec("BEGIN");
-          try {
-            syncScopeCacheInTx();
-            const { hits, matchedPositions } = terms.findTopWithMatched(
-              unique,
-              queryTerms,
-              keepStopWords,
-              maxEntries,
-            );
-            if (hits.length === 0) {
-              db.exec("COMMIT");
-              return { ranked: [], summaries: [] };
-            }
-            let allCleanMeta = true;
-            for (const s of unique) {
-              const entry = scopeEntry(s);
-              const reads = (entry.briefReads ?? 0) + 1;
-              entry.briefReads = reads;
-              if (entry.hasAnyBadMeta === undefined && reads >= 2) {
-                entry.hasAnyBadMeta = selectBadLiveMetaOne.get(s) !== undefined;
-              }
-              if (entry.hasAnyBadMeta !== false) allCleanMeta = false;
-            }
-            const hasBadMeta = allCleanMeta
-              ? false
-              : matchedPositions.length <= 64
-                ? fetchBadMetadataByPositions(matchedPositions).length > 0
-                : selectBadMetadataByPositions.get(JSON.stringify(matchedPositions)) !== undefined;
-            if (hasBadMeta) {
-              db.exec("COMMIT");
-              return undefined;
-            }
-            const hitPositions = hits.map((hit) => hit.position);
-            const rows =
-              hitPositions.length <= 64
-                ? fetchMemoriesByPositions(hitPositions)
-                : (selectMemoriesByPositions.all(
-                    JSON.stringify(hitPositions),
-                  ) as unknown as WakeRow[]);
-            const byPos = new Map<number, WakeRow>();
-            for (const row of rows) byPos.set(row.position, row);
-            const ranked: Memory[] = [];
-            for (const hit of hits) {
-              const row = byPos.get(hit.position);
-              if (row !== undefined) ranked.push(memoryFromRow(row));
-            }
-            if (hits.length < maxEntries) {
-              if (single !== undefined) {
-                const entry = scopeEntry(single);
-                if (entry.summaries === undefined) {
-                  const summaryRows = selectLiveSummariesOne.all(single) as unknown as MemoryRow[];
-                  entry.summaries = summaryRows.map(memoryFromRow);
-                }
-                db.exec("COMMIT");
-                return { ranked, summaries: [...entry.summaries] };
-              }
-              const uncached = unique.some((s) => scopeCache.get(s)?.summaries === undefined);
-              if (!uncached) {
-                const summaries: Memory[] = [];
-                for (const s of unique) summaries.push(...(scopeCache.get(s)?.summaries ?? []));
-                db.exec("COMMIT");
-                return { ranked, summaries };
-              }
-              const summaryRows = selectLiveSummaries.all(
-                JSON.stringify(unique),
-              ) as unknown as MemoryRow[];
-              const byScope = new Map<string, Memory[]>();
-              for (const s of unique) byScope.set(s, []);
-              const summaries: Memory[] = [];
-              for (const row of summaryRows) {
-                const mem = memoryFromRow(row);
-                summaries.push(mem);
-                byScope.get(mem.scope)?.push(mem);
-              }
-              for (const [s, mems] of byScope) scopeEntry(s).summaries = mems;
-              db.exec("COMMIT");
-              return { ranked, summaries };
-            }
-            if (single !== undefined) {
-              const entry = scopeEntry(single);
-              if (entry.hasBadSummary === undefined) {
-                entry.hasBadSummary = selectBadSummaryOne.get(single) !== undefined;
-              }
-              const bad = entry.hasBadSummary;
-              db.exec("COMMIT");
-              return bad ? undefined : { ranked, summaries: [] };
-            }
-            let anyCachedTrue = false;
-            let allCached = true;
-            for (const s of unique) {
-              const cached = scopeCache.get(s)?.hasBadSummary;
-              if (cached === true) {
-                anyCachedTrue = true;
-                break;
-              }
-              if (cached === undefined) allCached = false;
-            }
-            if (anyCachedTrue) {
-              db.exec("COMMIT");
-              return undefined;
-            }
-            if (allCached) {
-              db.exec("COMMIT");
-              return { ranked, summaries: [] };
-            }
-            const badSummary = selectBadSummary.get(JSON.stringify(unique));
-            db.exec("COMMIT");
-            if (badSummary !== undefined) return undefined;
-            for (const s of unique) scopeEntry(s).hasBadSummary = false;
-            return { ranked, summaries: [] };
-          } catch (error) {
-            if (db.isTransaction) db.exec("ROLLBACK");
-            throw error;
+      return readSnapshot(() => {
+        syncScopeCacheInTx();
+        const { hits, matchedPositions } = terms.findTopWithMatched(
+          unique,
+          queryTerms,
+          keepStopWords,
+          maxEntries,
+        );
+        if (hits.length === 0) {
+          return { ranked: [], summaries: [] };
+        }
+        let allCleanMeta = true;
+        for (const s of unique) {
+          const entry = scopeEntry(s);
+          const reads = (entry.briefReads ?? 0) + 1;
+          entry.briefReads = reads;
+          if (entry.hasAnyBadMeta === undefined && reads >= 2) {
+            entry.hasAnyBadMeta = selectBadLiveMetaOne.get(s) !== undefined;
           }
-        }),
-      );
+          if (entry.hasAnyBadMeta !== false) allCleanMeta = false;
+        }
+        if (!allCleanMeta && fetchBadMetadataByPositions(matchedPositions).length > 0) {
+          return undefined;
+        }
+        const rows = fetchMemoriesByPositions(hits.map((hit) => hit.position));
+        const byPos = new Map<number, WakeRow>();
+        for (const row of rows) byPos.set(row.position, row);
+        const ranked: Memory[] = [];
+        for (const hit of hits) {
+          const row = byPos.get(hit.position);
+          if (row !== undefined) ranked.push(memoryFromRow(row));
+        }
+        if (hits.length < maxEntries) {
+          if (single !== undefined) {
+            const entry = scopeEntry(single);
+            if (entry.summaries === undefined) {
+              const summaryRows = selectLiveSummariesOne.all(single) as unknown as MemoryRow[];
+              entry.summaries = summaryRows.map(memoryFromRow);
+            }
+            return { ranked, summaries: [...entry.summaries] };
+          }
+          const uncached = unique.some((s) => scopeCache.get(s)?.summaries === undefined);
+          if (!uncached) {
+            const summaries: Memory[] = [];
+            for (const s of unique) summaries.push(...(scopeCache.get(s)?.summaries ?? []));
+            return { ranked, summaries };
+          }
+          const summaryRows = selectLiveSummaries.all(
+            JSON.stringify(unique),
+          ) as unknown as MemoryRow[];
+          const byScope = new Map<string, Memory[]>();
+          for (const s of unique) byScope.set(s, []);
+          const summaries: Memory[] = [];
+          for (const row of summaryRows) {
+            const mem = memoryFromRow(row);
+            summaries.push(mem);
+            byScope.get(mem.scope)?.push(mem);
+          }
+          for (const [s, mems] of byScope) scopeEntry(s).summaries = mems;
+          return { ranked, summaries };
+        }
+        if (single !== undefined) {
+          const entry = scopeEntry(single);
+          if (entry.hasBadSummary === undefined) {
+            entry.hasBadSummary = selectBadSummaryOne.get(single) !== undefined;
+          }
+          const bad = entry.hasBadSummary;
+          return bad ? undefined : { ranked, summaries: [] };
+        }
+        let anyCachedTrue = false;
+        let allCached = true;
+        for (const s of unique) {
+          const cached = scopeCache.get(s)?.hasBadSummary;
+          if (cached === true) {
+            anyCachedTrue = true;
+            break;
+          }
+          if (cached === undefined) allCached = false;
+        }
+        if (anyCachedTrue) {
+          return undefined;
+        }
+        if (allCached) {
+          return { ranked, summaries: [] };
+        }
+        const badSummary = selectBadSummary.get(JSON.stringify(unique));
+        if (badSummary !== undefined) return undefined;
+        for (const s of unique) scopeEntry(s).hasBadSummary = false;
+        return { ranked, summaries: [] };
+      });
     },
 
     wakeCandidates({ scopes, maxEntries }) {
       const unique = scopes.length <= 1 ? scopes : [...new Set(scopes)];
       if (unique.length === 0) return Promise.resolve([]);
       const fetchLimit = maxEntries + 32;
-      return enqueue(() =>
-        withBusyRetry(busyTimeoutMs, () => {
-          db.exec("BEGIN");
-          try {
-            syncScopeCacheInTx();
-            const byId = new Map<string, Memory>();
-            const frontier: WakeRow[] = [];
-            const cursorPos = new Map<string, number>();
-            for (const scope of unique) {
-              const rows = selectWakeTopByScope.all(scope, fetchLimit) as unknown as WakeRow[];
-              for (const row of rows) frontier.push(row);
-              const last = rows.at(-1);
-              if (rows.length === fetchLimit && last !== undefined) {
-                cursorPos.set(scope, last.position);
-              }
-            }
-            if (cursorPos.size === 0) {
-              db.exec("COMMIT");
-              for (const row of frontier) byId.set(row.id, memoryFromRow(row));
-              return [...byId.values()];
-            }
-            frontier.sort((a, b) =>
-              a.seq !== b.seq ? b.seq - a.seq : a.id === b.id ? 0 : a.id < b.id ? -1 : 1,
-            );
-            const cutoffRow = frontier[Math.min(frontier.length, fetchLimit) - 1];
-            if (cutoffRow === undefined) {
-              db.exec("COMMIT");
+      return readSnapshot(() => {
+        syncScopeCacheInTx();
+        const byId = new Map<string, Memory>();
+        const frontier: WakeRow[] = [];
+        const cursorPos = new Map<string, number>();
+        for (const scope of unique) {
+          const rows = selectWakeTopByScope.all(scope, fetchLimit) as unknown as WakeRow[];
+          for (const row of rows) frontier.push(row);
+          const last = rows.at(-1);
+          if (rows.length === fetchLimit && last !== undefined) {
+            cursorPos.set(scope, last.position);
+          }
+        }
+        if (cursorPos.size === 0) {
+          for (const row of frontier) byId.set(row.id, memoryFromRow(row));
+          return [...byId.values()];
+        }
+        frontier.sort((a, b) =>
+          a.seq !== b.seq ? b.seq - a.seq : a.id === b.id ? 0 : a.id < b.id ? -1 : 1,
+        );
+        const cutoffRow = frontier[Math.min(frontier.length, fetchLimit) - 1];
+        if (cutoffRow === undefined) {
+          return undefined;
+        }
+        const cutoffSeq = cutoffRow.seq;
+        for (const row of frontier) {
+          if (hasBadMetadataRow(row)) {
+            return undefined;
+          }
+          byId.set(row.id, memoryFromRow(row));
+        }
+        for (const [scope, minPos] of cursorPos) {
+          const entry = scopeEntry(scope);
+          const cachedTail = entry.wakeTail;
+          if (
+            cachedTail !== undefined &&
+            cachedTail.verifiedMinPos === minPos &&
+            cachedTail.verifiedCutoffSeq === cutoffSeq
+          ) {
+            if (cachedTail.hasBadMeta) {
               return undefined;
             }
-            const cutoffSeq = cutoffRow.seq;
-            for (const row of frontier) {
-              if (hasBadMetadataRow(row)) {
-                db.exec("COMMIT");
-                return undefined;
-              }
-              byId.set(row.id, memoryFromRow(row));
+            for (const memory of cachedTail.memories) {
+              if (!byId.has(memory.id)) byId.set(memory.id, memory);
             }
-            for (const [scope, minPos] of cursorPos) {
-              const entry = scopeEntry(scope);
-              const cachedTail = entry.wakeTail;
-              if (
-                cachedTail !== undefined &&
-                cachedTail.verifiedMinPos === minPos &&
-                cachedTail.verifiedCutoffSeq === cutoffSeq
-              ) {
-                if (cachedTail.hasBadMeta) {
-                  db.exec("COMMIT");
-                  return undefined;
-                }
-                for (const memory of cachedTail.memories) {
-                  if (!byId.has(memory.id)) byId.set(memory.id, memory);
-                }
-                continue;
-              }
-              const rows = selectWakeScanByScope.all(
-                scope,
-                minPos,
-                cutoffSeq,
-              ) as unknown as WakeRow[];
-              const cachedMemories: Memory[] = [];
-              for (const row of rows) {
-                if (hasBadMetadataRow(row)) {
-                  entry.wakeTail = {
-                    verifiedMinPos: minPos,
-                    verifiedCutoffSeq: cutoffSeq,
-                    memories: [],
-                    hasBadMeta: true,
-                  };
-                  db.exec("COMMIT");
-                  return undefined;
-                }
-                const memory = memoryFromRow(row);
-                cachedMemories.push(memory);
-                if (!byId.has(memory.id)) byId.set(memory.id, memory);
-              }
+            continue;
+          }
+          const rows = selectWakeScanByScope.all(scope, minPos, cutoffSeq) as unknown as WakeRow[];
+          const cachedMemories: Memory[] = [];
+          for (const row of rows) {
+            if (hasBadMetadataRow(row)) {
               entry.wakeTail = {
                 verifiedMinPos: minPos,
                 verifiedCutoffSeq: cutoffSeq,
-                memories: cachedMemories,
-                hasBadMeta: false,
+                memories: [],
+                hasBadMeta: true,
               };
-            }
-            const missingSources = new Set<string>();
-            for (const memory of byId.values()) {
-              if (memory.sources === undefined) continue;
-              for (const src of memory.sources) {
-                if (!byId.has(src.memoryId)) missingSources.add(src.memoryId);
-              }
-            }
-            if (missingSources.size > 0) {
-              const sourceRows = selectLiveByIds.all(
-                JSON.stringify([...missingSources]),
-                JSON.stringify(unique),
-              ) as unknown as MemoryRow[];
-              for (const row of sourceRows) {
-                if (hasBadMetadataRow(row)) {
-                  db.exec("COMMIT");
-                  return undefined;
-                }
-                if (!byId.has(row.id)) byId.set(row.id, memoryFromRow(row));
-              }
-            }
-            db.exec("COMMIT");
-            const candidates = [...byId.values()];
-            if (!hasSufficientWakeCandidates(candidates, maxEntries, cutoffSeq)) {
               return undefined;
             }
-            return candidates;
-          } catch (error) {
-            if (db.isTransaction) db.exec("ROLLBACK");
-            throw error;
+            const memory = memoryFromRow(row);
+            cachedMemories.push(memory);
+            if (!byId.has(memory.id)) byId.set(memory.id, memory);
           }
-        }),
-      );
+          entry.wakeTail = {
+            verifiedMinPos: minPos,
+            verifiedCutoffSeq: cutoffSeq,
+            memories: cachedMemories,
+            hasBadMeta: false,
+          };
+        }
+        const missingSources = new Set<string>();
+        for (const memory of byId.values()) {
+          if (memory.sources === undefined) continue;
+          for (const src of memory.sources) {
+            if (!byId.has(src.memoryId)) missingSources.add(src.memoryId);
+          }
+        }
+        if (missingSources.size > 0) {
+          const sourceRows = selectLiveByIds.all(
+            JSON.stringify([...missingSources]),
+            JSON.stringify(unique),
+          ) as unknown as MemoryRow[];
+          for (const row of sourceRows) {
+            if (hasBadMetadataRow(row)) {
+              return undefined;
+            }
+            if (!byId.has(row.id)) byId.set(row.id, memoryFromRow(row));
+          }
+        }
+        const candidates = [...byId.values()];
+        if (!hasSufficientWakeCandidates(candidates, maxEntries, cutoffSeq)) {
+          return undefined;
+        }
+        return candidates;
+      });
     },
 
     findByTerms({ scopes, terms: queryTerms, choose }) {
       const unique = [...new Set(scopes)];
-      return enqueue(() =>
-        withBusyRetry(busyTimeoutMs, () => {
-          // A deferred transaction that only reads: one WAL snapshot for the index and the load.
-          db.exec("BEGIN");
-          try {
-            const chosen = choose(terms.read(unique, queryTerms));
-            const rows = selectLiveByIds.all(
-              JSON.stringify(chosen),
-              JSON.stringify(unique),
-            ) as unknown as MemoryRow[];
-            db.exec("COMMIT");
-            const byId = new Map(rows.map((row) => [row.id, row]));
-            return chosen.flatMap((id) => {
-              const row = byId.get(id);
-              return row === undefined ? [] : [memoryFromRow(row)];
-            });
-          } catch (error) {
-            if (db.isTransaction) db.exec("ROLLBACK");
-            throw error;
-          }
-        }),
-      );
+      return readSnapshot(() => {
+        const chosen = choose(terms.read(unique, queryTerms));
+        const rows = selectLiveByIds.all(
+          JSON.stringify(chosen),
+          JSON.stringify(unique),
+        ) as unknown as MemoryRow[];
+        const byId = new Map(rows.map((row) => [row.id, row]));
+        return chosen.flatMap((id) => {
+          const row = byId.get(id);
+          return row === undefined ? [] : [memoryFromRow(row)];
+        });
+      });
     },
 
     findTopByTerms({ scopes, terms: queryTerms, keepStopWords, limit }) {
       const unique = scopes.length <= 1 ? scopes : [...new Set(scopes)];
-      return enqueue(() =>
-        withBusyRetry(busyTimeoutMs, () => {
-          db.exec("BEGIN");
-          try {
-            const hits = terms.findTop(unique, queryTerms, keepStopWords, limit);
-            if (hits.length === 0) {
-              db.exec("COMMIT");
-              return [];
-            }
-            const rows =
-              hits.length <= 64
-                ? fetchMemoriesByPositions(hits.map((hit) => hit.position))
-                : (selectMemoriesByPositions.all(
-                    JSON.stringify(hits.map((hit) => hit.position)),
-                  ) as unknown as WakeRow[]);
-            db.exec("COMMIT");
-            const byPos = new Map(rows.map((row) => [row.position, row]));
-            return hits.flatMap((hit) => {
-              const row = byPos.get(hit.position);
-              return row === undefined ? [] : [{ memory: memoryFromRow(row), score: hit.score }];
-            });
-          } catch (error) {
-            if (db.isTransaction) db.exec("ROLLBACK");
-            throw error;
-          }
-        }),
-      );
+      return readSnapshot(() => {
+        const hits = terms.findTop(unique, queryTerms, keepStopWords, limit);
+        if (hits.length === 0) {
+          return [];
+        }
+        const rows = fetchMemoriesByPositions(hits.map((hit) => hit.position));
+        const byPos = new Map(rows.map((row) => [row.position, row]));
+        return hits.flatMap((hit) => {
+          const row = byPos.get(hit.position);
+          return row === undefined ? [] : [{ memory: memoryFromRow(row), score: hit.score }];
+        });
+      });
     },
 
     close() {
@@ -890,6 +865,7 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
         return Promise.reject(eexistError());
       }
       return enqueue(async () => {
+        checkVersion();
         await syncExternalChanges();
         if ((await maybeMarked()) && (await runScrub())) {
           throw new WalScrubError(options.path);
@@ -927,7 +903,7 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
           if (OWNER_MODES) chmodSync(stageFile, 0o600);
           // Hold a writer lock across the post-snapshot check and publication so no concurrent
           // redaction can commit against the older revision copied into stageFile.
-          await withBusyRetry(busyTimeoutMs, () => db.exec("BEGIN IMMEDIATE"));
+          await withBusyRetry(busyTimeoutMs, beginWrite);
           try {
             const after = selectScrub.get() as ScrubRow | undefined;
             if (
@@ -1175,16 +1151,6 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
     OR revision_number < 1 OR revision_number > 9007199254740991
     OR revised_at < -8640000000000000 OR revised_at > 8640000000000000
   `;
-  const selectBadMetadataByPositions = lazyStmt(
-    db,
-    `
-    SELECT 1 AS x
-    FROM memories
-    WHERE position IN (SELECT value FROM json_each(?))
-      AND (${badMetadataPredicate})
-    LIMIT 1
-  `,
-  );
   const fetchBadMetadataByPositions = createPosBatchFetcher<{ readonly x: number }>(
     db,
     "SELECT 1 AS x FROM memories WHERE position",
@@ -1247,14 +1213,6 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
         OR ${badMetadataPredicate})
   `,
   );
-  const selectMemoriesByPositions = lazyStmt(
-    db,
-    `
-    SELECT position, ${MEMORY_COLUMNS}
-    FROM memories
-    WHERE position IN (SELECT value FROM json_each(?))
-  `,
-  );
   const fetchMemoriesByPositions = createPosBatchFetcher<WakeRow>(
     db,
     `SELECT position, ${MEMORY_COLUMNS} FROM memories WHERE position`,
@@ -1304,14 +1262,12 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
     selectLive,
     selectLiveSummaries,
     selectLiveSummariesOne,
-    selectBadMetadataByPositions,
     fetchBadMetadataByPositions,
     selectBadLiveMetaOne,
     selectBadSummary,
     selectBadSummaryOne,
     selectWakeTopByScope,
     selectWakeScanByScope,
-    selectMemoriesByPositions,
     fetchMemoriesByPositions,
     selectDataVersion,
     vacuumInto,
@@ -1345,10 +1301,15 @@ function groupPending(rows: readonly PendingRow[]): ErasureWork[] {
  * still holds an older snapshot blocks it; it is retried until `timeoutMs` has passed. Resolves
  * false when it could not complete; it never rejects, because the redaction has committed.
  */
-async function truncateWal(checkpoint: LazyStatement, timeoutMs: number): Promise<boolean> {
+async function truncateWal(
+  checkpoint: LazyStatement,
+  timeoutMs: number,
+  checkVersion: () => void,
+): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   for (let delay = 1; ; delay = Math.min(delay * 2, 32)) {
     try {
+      checkVersion();
       const { busy, log, checkpointed } = checkpoint.get() as {
         busy: number;
         log: number;
