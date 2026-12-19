@@ -378,9 +378,15 @@ describe("SQLite term-index scratch buffer growth (C2-TERM-1)", () => {
     id,
     scope,
     seq,
+    status: "live",
     pinned: false,
     notedAt: 1_700_000_000_000 + seq,
-    revision: { number: 1, text, at: 1_700_000_000_000 + seq, provenance: { ...provenance, opId: id } },
+    revision: {
+      number: 1,
+      text,
+      at: 1_700_000_000_000 + seq,
+      provenance: { ...provenance, trust: "agent", opId: id },
+    },
   });
 
   test("fresh handle preserves doc 129 best match across 8-term growth and brief, and doc 1025 for 1 term", async () => {
