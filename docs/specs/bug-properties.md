@@ -27,6 +27,7 @@ mutation and printed a replayable seed. Every mutation was run again on the fina
 
 | Bug (ref) | Invariant | Test (file › name) | Mutation | Fails without fix |
 | --- | --- | --- | --- | --- |
+| Term-index lost a posting count when `scratchCounts` grew (C2-TERM-1, beta.22) | Fresh handles crossing the 2,048-slot boundary preserve exact ID order and BM25 scores matching `rank()` | sqlite-cache › fresh handle preserves doc 129 best match across 8-term growth and brief, and doc 1025 for 1 term; seeded fresh termIndex handles match rank() across multi-scope buffer growths | inline `scratchCounts[getOrAddDocIdx(row.position) * stride + column] = row.c` | Yes (seed 2644874125) |
 | Peer upgraded an open SQLite store (beta.21) | Stale writes and backups are refused, main file and WAL survive close | sqlite-cache › an upgrade after open | Original unguarded transaction entered the callback | Yes |
 | Guard skipped an assignment whose quote never closes (bf090d9, beta.12) | A secret name, `=`, an opening quote and a secret value with no closing quote is `credential` | guard › a secret after an opening quote that never closes is a credential | skip unclosed quotes | yes |
 | Guard cut an unquoted value at an embedded quote (bf090d9, beta.12) | `name=ab"<secret>` is `credential` | guard › a quote inside an unquoted secret does not cut the value short | end the unquoted value at a quote | yes |

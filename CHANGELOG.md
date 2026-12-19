@@ -5,6 +5,30 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0-beta.22] - 2026-12-19
+
+### Upgrading from npm beta.15
+
+- Stop older clients and back up the database before upgrading. Postgres schema 4
+  widens revision numbers and can rewrite the memories table under an exclusive
+  lock. Allow time and disk space for the rewrite. Older clients refuse schema 4.
+- If you use the optional `@earendil-works/pi-durable` peer, install exactly
+  `1.10.0` and use a nonblank host namespace of at most 495 UTF-8 bytes.
+
+### Changes since beta.20
+
+- Fix a SQLite term-index buffer-growth regression (`C2-TERM-1`, introduced in
+  source-only `beta.21`) where the first query on a fresh handle crossing the
+  2,048-slot scratch buffer boundary could write a posting count to the replaced
+  array and drop or under-score a matching memory.
+- Retry SQLite busy errors during the initial schema-version check in `backup()`
+  so callers receive `StoreBusyError` instead of a raw SQLite error.
+- Include all `beta.21` changes (never published): stale-handle SQLite write,
+  backup and WAL close guards after peer schema upgrades, shared snapshot helper
+  for ranked reads, single-pass posting counts with stem reuse and universal-exact
+  stem skipping, three test shards per Windows architecture, and updated MCP test
+  client, Bun types, TypeScript and development lockfile.
+
 ## [1.0.0-beta.21] - 2026-12-18
 
 ### Upgrading from npm beta.15

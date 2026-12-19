@@ -1,6 +1,6 @@
 # relembra storage format
 
-Status: event formats 1 and 2, SQLite schema version 6, Postgres schema version 4. Source version 1.0.0-beta.21.
+Status: event formats 1 and 2, SQLite schema version 6, Postgres schema version 4. Source version 1.0.0-beta.22.
 
 This document is the contract for what relembra stores. A reader that follows it needs no
 relembra code.

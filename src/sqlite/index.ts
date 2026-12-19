@@ -865,7 +865,7 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
         return Promise.reject(eexistError());
       }
       return enqueue(async () => {
-        checkVersion();
+        await withBusyRetry(busyTimeoutMs, checkVersion);
         await syncExternalChanges();
         if ((await maybeMarked()) && (await runScrub())) {
           throw new WalScrubError(options.path);

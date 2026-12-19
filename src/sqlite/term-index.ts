@@ -344,7 +344,8 @@ export function termIndex(db: DatabaseSync): TermIndex {
         const rows = stmt.all(scope, form, key) as unknown as PostingCountRow[];
         df += rows.length;
         for (const row of rows) {
-          scratchCounts[getOrAddDocIdx(row.position) * stride + column] = row.c;
+          const idx = getOrAddDocIdx(row.position);
+          scratchCounts[idx * stride + column] = row.c;
         }
       }
       return df;
