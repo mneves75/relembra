@@ -1,11 +1,35 @@
 # Local acceptance for 1.0.0-beta.21
 
-Candidate `aa4c6a57274b66b1aaab37138bf25ee29f6f0ae5`, input digest
-`261f238c4b16ca4b31ba295ef9dd1cd237e79f26b74d8b26eabeb629c571191c`.
+Candidate `148fb7d3cc3b40cc7eed6e8c670e03ef6dc142b7`, input digest
+`c9d29249c5cacad75cf0382b85456240f4a588c9c3559217c72dd10b320c9423`.
 This record covers local checks only. Compare any later commit with the candidate
 using the [release input list](../../AGENTS.md#checks) before reusing the results.
 
-## 18 December 2026, macOS 27.4 arm64
+## Final local check, 18 December 2026, macOS 27.4 arm64
+
+[Windows CI](https://github.com/mneves75/relembra/actions/runs/50432493171)
+found two fixture problems. Each new database now has a fresh parent folder so
+Windows can create it with private permissions. Eight multibyte notes exercise
+the hook byte limits with 22 fewer process launches and the same 14 assertions.
+
+After those changes, `scripts/check-release.sh` exited 0. The gate passed all
+13 steps in 105 seconds with 1,934 parallel and 128 Postgres passes, 25 platform
+skips and 140 Node passes. The binary and package hashes match the earlier run.
+The benchmark used 20,000 memories and 500 warm samples per cell. Warm find p95
+was 3.00 ms on Bun and 6.23 ms on Node. Cold find p95 (30 samples) was 75.55 ms
+and 91.02 ms respectively. Only warm find has a 50 ms limit.
+
+SHA-256 records under `release-20261218-234241-l6fpTs`:
+
+| Record | SHA-256 |
+| --- | --- |
+| `gate/manifest.json` | `8fc3b8684f97b8a05712f4f475089fe92d76d0d2027591554699fadaec9c4447` |
+| `bench/bench-2026-12-18-234426-kpuXu4/bench.json` | `ba3d98471c7d6c91c0681061b86071084f1946cf05eb079c062818db1431ad5e` |
+
+## Earlier local check, 18 December 2026, macOS 27.4 arm64
+
+Candidate `aa4c6a57274b66b1aaab37138bf25ee29f6f0ae5`, input digest
+`261f238c4b16ca4b31ba295ef9dd1cd237e79f26b74d8b26eabeb629c571191c`.
 
 `env -u NODE_OPTIONS -u NODE_PATH -u BUN_OPTIONS scripts/check-release.sh` exited 0.
 The 114-second gate passed all 13 steps. The parallel lane passed 1,934 tests with 25
@@ -29,7 +53,7 @@ one visit per pair, using `node scripts/site/measure.mjs 1`. Each visit recorded
 zero shifts, zero errors and 46,930 response bytes plus 4,220 estimated request
 header bytes before playback.
 
-## SHA-256 evidence
+### SHA-256 evidence
 
 Paths relative to `release-20261218-232632-FoLiBP` unless noted.
 
