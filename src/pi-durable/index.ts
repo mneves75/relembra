@@ -128,7 +128,11 @@ export function createMemoryExtension<Context>(
 
   const find: ToolRegistration = {
     name: "memory_find",
-    description: "Search saved memories, best match first, as quoted evidence.",
+    description:
+      "Search saved memories, best match first, as quoted evidence. Use it to look up a " +
+      "specific fact; use memory_brief for the fuller picture of a topic. Returns at most limit " +
+      "memories (default 10), and fewer when the next one does not fit the byte budget. A query " +
+      "that yields no search terms returns none.",
     parameters: {
       type: "object",
       required: ["query"],
@@ -154,7 +158,11 @@ export function createMemoryExtension<Context>(
 
   const brief: ToolRegistration = {
     name: "memory_brief",
-    description: "A bounded brief of saved memories about one topic, as quoted evidence.",
+    description:
+      "A bounded brief of saved memories about one topic, as quoted evidence: the best " +
+      "matches, as many as fit the byte budget, then the summaries that cover them. Use it " +
+      "before working on a topic, and memory_find to look up a specific fact. A topic that " +
+      "yields no search terms returns none.",
     parameters: {
       type: "object",
       required: ["topic"],
