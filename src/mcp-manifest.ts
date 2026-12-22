@@ -140,7 +140,10 @@ export const MCP_TOOL_MANIFEST: readonly McpToolDefinition[] = deepFreeze([
     title: "Find memories",
     description:
       "Ranked search over this project's memories, and the global scope's when the host sets " +
-      "one, best first, rendered as attributed evidence within a byte budget.",
+      "one, best first, rendered as attributed evidence within a byte budget. Use it to look up " +
+      "a specific fact; use brief for the fuller picture of a topic. Returns at most limit " +
+      "memories, and fewer when the next one does not fit the budget. A query that yields no " +
+      "search terms returns none.",
     inputSchema: objSchema(
       {
         query: { type: "string", description: "Free text, at most 1,000 characters" },
@@ -161,7 +164,10 @@ export const MCP_TOOL_MANIFEST: readonly McpToolDefinition[] = deepFreeze([
     title: "Brief on a topic",
     description:
       "The bounded block for one topic: its best memories, then their summaries, rendered as " +
-      "attributed evidence.",
+      "attributed evidence. It reads the same scopes as find and ranks the topic as find ranks " +
+      "a query, but it takes as many memories as fit the budget instead of a limit, then the " +
+      "summaries that cover them. Use it before working on a topic, and find to look up a " +
+      "specific fact. A topic that yields no search terms returns none.",
     inputSchema: objSchema(
       { topic: { type: "string", description: "Free text, at most 1,000 characters" }, budget },
       ["topic"],
@@ -173,7 +179,9 @@ export const MCP_TOOL_MANIFEST: readonly McpToolDefinition[] = deepFreeze([
     title: "Wake",
     description:
       "The bounded block a session starts with: pinned memories, recent ones, summaries, then " +
-      "an index of the rest.",
+      "an index of the rest. An <index> element carries the id of a memory the budget left " +
+      "out, without its text. To read such memories, call wake with a larger budget or search " +
+      "with find or brief.",
     inputSchema: objSchema({ budget }),
     annotations: READ_ONLY,
   },
@@ -182,7 +190,11 @@ export const MCP_TOOL_MANIFEST: readonly McpToolDefinition[] = deepFreeze([
     title: "Retract a memory",
     description:
       "Hides a memory written at agent trust or lower from every agent, with the summaries " +
-      "derived from it; a person reviewing the store still sees it.",
+      "derived from it; a person reviewing the store still sees it. Use it when a memory is " +
+      "wrong or no longer true. The text stays in the store: retract does not erase it, and no " +
+      "tool here restores it. Only a memory in this project's scope can be retracted: one read " +
+      "from the global scope is refused, as is one above agent trust. Retracting the same " +
+      "memory again changes nothing.",
     inputSchema: objSchema({ memoryId: { type: "string", description: "The id of the memory" } }, [
       "memoryId",
     ]),

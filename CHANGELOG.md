@@ -5,6 +5,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Say in each MCP and pi-durable tool description what the tool returns, which scopes it can
+  change, how `find` differs from `brief`, and that a stale handoff revision is refused. Tool
+  names, inputs and behavior are unchanged.
+
 ## [1.0.0-beta.22] - 2026-12-19
 
 ### Upgrading from npm beta.15
