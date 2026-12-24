@@ -15,6 +15,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -566,6 +567,12 @@ export function toolsEnv(f: Fixture, without: readonly string[]): NodeJS.Process
     if (without.includes(tool)) continue;
     const real = resolveTool(tool);
     if (real === "") continue;
+    // An rm guard first on PATH looks there for the next rm, and through a wrapper it finds itself
+    // again and again. Through a link it recognizes itself and goes on to the system's rm.
+    if (tool === "rm") {
+      symlinkSync(real, join(dir, tool));
+      continue;
+    }
     writeFileSync(join(dir, tool), `#!/bin/sh\nexec '${real}' "$@"\n`);
     chmodSync(join(dir, tool), 0o755);
   }
