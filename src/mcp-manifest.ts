@@ -192,9 +192,10 @@ export const MCP_TOOL_MANIFEST: readonly McpToolDefinition[] = deepFreeze([
       "Hides a memory written at agent trust or lower from every agent, with the summaries " +
       "derived from it; a person reviewing the store still sees it. Use it when a memory is " +
       "wrong or no longer true. The text stays in the store: retract does not erase it, and no " +
-      "tool here restores it. Only a memory in this project's scope can be retracted: one read " +
-      "from the global scope is refused, as is one above agent trust. Retracting the same " +
-      "memory again changes nothing.",
+      "tool here restores it. Only a memory in this session's own scope can be retracted, " +
+      "which outside a project can be the global scope that every project reads. One from " +
+      "another scope is refused, as is one above agent trust. Retracting the same memory again " +
+      "changes nothing.",
     inputSchema: objSchema({ memoryId: { type: "string", description: "The id of the memory" } }, [
       "memoryId",
     ]),
