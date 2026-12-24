@@ -31,7 +31,8 @@ export const CLI_TOOL_MANIFEST: readonly McpToolDefinition[] = deepFreeze([
     description:
       "Atomically replace an agent or untrusted fact: writes a new memory in the replaced " +
       "memory's scope, stops serving the old one and retracts the summaries derived from it. " +
-      "Only a live memory in this project's scope can be replaced, and a summary is refused. " +
+      "Only a live memory in this session's own scope can be replaced, which outside a " +
+      "project can be the global scope that every project reads. A summary is refused. " +
       "Use the same idempotencyKey and arguments on retry: it returns the first replacement's id.",
     inputSchema: objSchema(
       {

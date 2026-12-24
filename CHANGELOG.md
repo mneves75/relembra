@@ -7,7 +7,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 - Say in each MCP and pi-durable tool description what the tool returns, which scopes it can
   change, how `find` differs from `brief`, that each branch keeps its own handoff checkpoint, and
-  that a stale handoff revision is refused. Tool names, inputs and behavior are unchanged.
+  that a stale handoff revision is refused. `retract` and `supersede` say that a session outside a
+  project can change the global scope itself. Tool names, inputs and behavior are unchanged.
 
 ## [1.0.0-beta.22] - 2026-12-19
 
