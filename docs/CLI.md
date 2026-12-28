@@ -312,6 +312,7 @@ supplies a fallback checkpoint. A repository is required even with an explicit s
 |---|---|
 | `--agent <name>` | Label for save or take, up to 128 UTF-8 bytes. Defaults to RELEMBRA_AGENT or unknown. |
 | `--rev <id>` | Latest revision. Required for take, done and replacing an existing checkpoint. |
+| `--ttl <duration>` | Optional expiration for save (`60s` to `30d`, e.g. `30m`, `2h`, `7d`). Expired checkpoints are hidden from hints, resume, take and done, and can be overwritten by a fresh save. |
 
 1. `relembra handoff save [text]` creates one open checkpoint. Give a quoted argument or pipe
    UTF-8 Markdown on stdin (8,192 bytes, five-second deadline, same guard per nonempty line
@@ -341,6 +342,40 @@ has its own slot. Return to the original branch to see the original checkpoint.
 Each save replaces the previous text. Local checkpoints live in
 `RELEMBRA_HOME/handoffs/active.db`, separate from memory search, export, backup and sweep.
 Closing a checkpoint cannot remove copies already sent to a client.
+
+### `relembra instructions`
+
+Prints the concise agent behavioral contract for `AGENTS.md` or `CLAUDE.md` without opening or
+creating a store.
+
+`data`: `{ instructions: string }`. Text: the Markdown snippet.
+
+### `relembra setup`
+
+Plans or applies ownership-aware, lossless config wiring for coding agents (`claude-code`, `codex`,
+`cursor`, `gemini`, `antigravity`, `opencode`) under the current directory. Unparseable files and
+user-modified entries are refused without overwriting. Defaults to dry-run.
+
+| Flag | Meaning |
+|---|---|
+| `--agent <name>` | Target agent (repeatable; defaults to `claude-code` and `codex`) |
+| `--apply` | Write changes atomically, preserving file modes and symlinks |
+| `--uninstall` | Remove only unmodified `relembra`-owned entries, flagging conflicts |
+| `--status-only` | Register `relembra hook --status-only` for prompt-cache-safe session starts |
+
+`data`: `{ mode, uninstall, actions }`. Text: one status line per target agent.
+
+### `relembra audit`
+
+Runs read-only hygiene checks over accessible memories: broken or cyclic supersession chains,
+stale summaries, pending erasure carriers, high-overlap live memory pairs (advisory review leads),
+and bilingual English/Portuguese one-time note heuristics (strictly advisory).
+
+| Flag | Meaning |
+|---|---|
+| `--md <path>` | Write the Markdown summary to a regular file path (mode `0600`, refuses symlinks) |
+
+`data`: `{ scopes, totalMemories, liveMemories, supersessionIssues, staleSummaries, pendingErasures, overlapLeads, possibleOneTime }`. Text: Markdown report.
 
 ### `relembra note`
 
@@ -543,6 +578,7 @@ Prints the wake for a session-start hook, in the output format both harnesses do
 | Flag | Meaning |
 |---|---|
 | `--budget <bytes>` | The most UTF-8 bytes, frame included, 1 to 1,000,000; overrides `RELEMBRA_WAKE_BUDGET`; default 9,500 |
+| `--status-only` | Emit a compact prompt-cache-safe status line (live count + handoff hint) instead of the full wake |
 
 - When a local checkpoint exists, a fixed reminder to run `relembra handoff resume` precedes
   the wake if both fit. The hook never inserts checkpoint text or runs Git status.

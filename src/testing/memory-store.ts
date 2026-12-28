@@ -60,6 +60,10 @@ export function createMemoryStore(): Store {
   let queue: Promise<unknown> = Promise.resolve();
 
   return {
+    async getMemory(id) {
+      return committed.memories.get(id);
+    },
+
     transaction<T>(work: (tx: StoreTransaction) => Promise<T>): Promise<T> {
       const run = queue.then(async () => {
         const events = [...committed.events];

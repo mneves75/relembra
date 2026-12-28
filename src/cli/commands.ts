@@ -61,9 +61,36 @@ export const COMMANDS: readonly CommandSpec[] = [
     flags: [
       { name: "--agent", value: true },
       { name: "--rev", value: true },
+      { name: "--ttl", value: true },
     ],
     usage:
-      "relembra handoff save [text] [--rev id] [--agent name] | resume | take --rev id [--agent name] | done --rev id",
+      "relembra handoff save [text] [--rev id] [--agent name] [--ttl dur] | resume | take --rev id [--agent name] | done --rev id",
+  },
+  {
+    name: "instructions",
+    summary: "Print the concise agent behavioral contract for AGENTS.md",
+    positionals: "none",
+    flags: [],
+    usage: "relembra instructions",
+  },
+  {
+    name: "setup",
+    summary: "Plan or apply ownership-aware agent config wiring",
+    positionals: "none",
+    flags: [
+      { name: "--agent", value: true, repeat: true },
+      { name: "--apply", value: false },
+      { name: "--uninstall", value: false },
+      { name: "--status-only", value: false },
+    ],
+    usage: "relembra setup [--agent name] [--apply] [--uninstall] [--status-only]",
+  },
+  {
+    name: "audit",
+    summary: "Run read-only hygiene checks over accessible memories",
+    positionals: "none",
+    flags: [{ name: "--md", value: true }],
+    usage: "relembra audit [--md path]",
   },
   {
     name: "note",
@@ -164,8 +191,11 @@ export const COMMANDS: readonly CommandSpec[] = [
     name: "hook",
     summary: "Print the wake as a session-start hook response",
     positionals: "none",
-    flags: [{ name: "--budget", value: true }],
-    usage: "relembra hook [--budget bytes]",
+    flags: [
+      { name: "--budget", value: true },
+      { name: "--status-only", value: false },
+    ],
+    usage: "relembra hook [--budget bytes] [--status-only]",
   },
   {
     name: "mcp",
@@ -200,7 +230,7 @@ export const COMMANDS: readonly CommandSpec[] = [
   },
   {
     name: "import",
-    summary: "Load an export file, or another store's directory, into the scope",
+    summary: "Load an export file or another store dir into the scope",
     positionals: "path",
     flags: [{ name: "--optmem", value: true }],
     usage: "relembra import <file> | relembra import --optmem <dir>",

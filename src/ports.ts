@@ -300,6 +300,11 @@ export interface StoreEventsQuery {
 /** The place memories persist. */
 export interface Store {
   /**
+   * Optional read-only lookup of a single stored memory (any status) by id. Lets `find` satisfy
+   * an exact-id fast path without opening a write transaction.
+   */
+  getMemory?(id: MemoryId): Promise<StoredMemory | undefined>;
+  /**
    * Runs `work` atomically: every write it made commits when it resolves, and none does when it
    * rejects. Transactions on one store do not interleave.
    */

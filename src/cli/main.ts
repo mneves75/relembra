@@ -22,10 +22,12 @@ import {
   readSync,
   realpathSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { formatAuditMarkdown, runAudit } from "../audit.js";
 import { ImportError, MemoryNotFoundError, PlanChangedError, StoreBusyError } from "../errors.js";
 import { guardText } from "../guard.js";
 import { MCP_PROTOCOL_VERSION } from "../mcp-manifest.js";
@@ -38,7 +40,9 @@ import {
   type Trust,
 } from "../model.js";
 import { importOptmem } from "../optmem.js";
+import { parseQuery } from "../ranking.js";
 import {
+  checkMemoryId,
   createRelembra,
   MAX_FIND_LIMIT,
   MAX_SUMMARY_SOURCES,
@@ -52,7 +56,7 @@ import {
   renderMemory,
 } from "../render.js";
 import { inspectReadOnlyDatabase, OWNER_MODES } from "../sqlite/database.js";
-import { openSqliteStore, type SqliteStore } from "../sqlite/index.js";
+import { openSqliteStore, openSqliteStoreReadOnly, type SqliteStore } from "../sqlite/index.js";
 import { MIGRATIONS, SchemaTooNewError, schemaVersion } from "../sqlite/migrations.js";
 import {
   exportJsonlPage,
@@ -84,8 +88,10 @@ import {
 import { ENV_VARS, usageText } from "./commands.js";
 import { confirmOwner } from "./confirm.js";
 import { handoffCommand, handoffHint } from "./handoff.js";
+import { AGENT_INSTRUCTIONS_TEXT } from "./instructions.js";
 import { serveMcp } from "./mcp.js";
 import { CLI_TOOL_MANIFEST } from "./mcp-tools.js";
+import { runSetup } from "./setup.js";
 import { readStdinText } from "./stdin.js";
 import { composeWake } from "./wake.js";
 
@@ -373,9 +379,19 @@ function wakeBudget(context: Context): number | undefined {
 /** Every session started through `relembra hook` (docs/CLI.md, relembra hook, Exposure). */
 const HOOK_CARRIER = { id: "hook:session-start", kind: "hook" } as const;
 
-const renderOutput = (rendering: { text: string; memoryIds: readonly string[] }): Output => ({
-  data: { text: rendering.text, memoryIds: rendering.memoryIds },
-  text: rendering.text,
+const renderOutput = (rendering: {
+  text: string;
+  memoryIds: readonly string[];
+  emptyQueryTerms?: boolean;
+}): Output => ({
+  data: {
+    text: rendering.text,
+    memoryIds: rendering.memoryIds,
+    ...(rendering.emptyQueryTerms ? { emptyQueryTerms: true } : {}),
+  },
+  text: rendering.emptyQueryTerms
+    ? `${rendering.text}\nnotice: query yielded no searchable terms (distinct from 0 matching memories)`
+    : rendering.text,
 });
 
 const memoryOut = (memory: Memory): Output => ({ data: { memory }, text: memory.id });
@@ -468,11 +484,17 @@ async function runStoreCommand(
         }),
       ),
     async find() {
+      const query = parsed.positionals.join(" ");
       const results = await relembra.find(null, {
-        query: parsed.positionals.join(" "),
+        query,
         ...opt("limit", intFlag(parsed, "--limit", MAX_FIND_LIMIT)),
       });
-      return { data: { results }, text: lines(results.map((r) => r.memory)) };
+      const emptyQueryTerms = results.length === 0 && parseQuery(query).terms.length === 0;
+      const data = emptyQueryTerms ? { results, emptyQueryTerms: true } : { results };
+      const text = emptyQueryTerms
+        ? "notice: query yielded no searchable terms (distinct from 0 matching memories)"
+        : lines(results.map((r) => r.memory));
+      return { data, text };
     },
     recall: async () =>
       listOut(
@@ -491,9 +513,36 @@ async function runStoreCommand(
         }),
       ),
     zoom: async () => {
-      const memory = await relembra.zoom(null, { memoryId: first as string });
-      const sources = await zoomSources((memoryId) => relembra.zoom(null, { memoryId }), memory);
+      const memoryId = first as string;
+      const principal = principalFor(context.env, scopes, ceiling);
+      const getById = async (id: string) => {
+        checkMemoryId(id);
+        if (store.getMemory === undefined) return relembra.zoom(null, { memoryId: id });
+        const raw = await store.getMemory(id);
+        if (raw === undefined) throw new MemoryNotFoundError();
+        const isOwned = (principal.owned ?? []).includes(raw.scope);
+        const isReadable = principal.readable.includes(raw.scope);
+        if (!isOwned && (!isReadable || raw.status !== "live")) throw new MemoryNotFoundError();
+        return raw;
+      };
+      const memory = await getById(memoryId);
+      const sources = await zoomSources(getById, memory);
       return { data: { memory, sources }, text: zoomText(memory, sources) };
+    },
+    audit: async () => {
+      const principal = principalFor(context.env, scopes, "owner");
+      const report = await runAudit(store, principal);
+      const md = formatAuditMarkdown(report);
+      const mdPath = flagValue(parsed, "--md");
+      if (mdPath !== undefined) {
+        const target = resolve(context.cwd, mdPath);
+        const existing = lstatSync(target, { throwIfNoEntry: false });
+        if (existing !== undefined && (existing.isSymbolicLink() || !existing.isFile())) {
+          throw usage("bad-value", "--md target must be a regular file path, not a symlink");
+        }
+        writeFileSync(target, `${md}\n`, { encoding: "utf8", mode: 0o600 });
+      }
+      return { data: report, text: md };
     },
     retract: () => gatedRedaction("retract"),
     redact: () => gatedRedaction("redact"),
@@ -596,8 +645,20 @@ async function runStoreCommand(
       // The harness puts the wake in a session the CLI cannot name, so every session start shares
       // one carrier: a redaction names it pending, and once every memory a wake carries has been
       // recorded, a session start writes nothing (docs/CLI.md, relembra hook).
-      const budget = wakeBudget(context) ?? DEFAULT_BUDGET_BYTES;
+      const statusOnly = hasFlag(parsed, "--status-only");
       const hint = handoffHint({ env: context.env, cwd: context.cwd, scope });
+      if (statusOnly) {
+        const live = await store.liveMemories({
+          scopes: scopes.global === undefined ? [scope] : [scope, scopes.global],
+        });
+        const statusLine = `relembra: ${plural(live.length, "live memory")} in ${scopes.session}${scopes.global === undefined ? "" : ` (+ global ${scopes.global})`}. Call find/brief/wake on demand.`;
+        const additionalContext = hint ? `${hint}\n${statusLine}` : statusLine;
+        const output: HookOutput = {
+          hookSpecificOutput: { hookEventName: "SessionStart", additionalContext },
+        };
+        return { data: output, text: JSON.stringify(output) };
+      }
+      const budget = wakeBudget(context) ?? DEFAULT_BUDGET_BYTES;
       const minimum = scopes.global === undefined ? frameBytes("wake") : 2 * frameBytes("wake") + 1;
       const prefix = hint && Buffer.byteLength(hint) + 1 + minimum <= budget ? `${hint}\n` : "";
       const rendering = await composeWake(relembra, scopes, {
@@ -1131,6 +1192,26 @@ export async function main(
       await opened.store.close();
       return succeed(opened.output);
     }
+    if (name === "instructions") {
+      return succeed({
+        data: { instructions: AGENT_INSTRUCTIONS_TEXT },
+        text: AGENT_INSTRUCTIONS_TEXT,
+      });
+    }
+    if (name === "setup") {
+      const report = runSetup({
+        cwd,
+        command: process.execPath,
+        agents: parsed.flags.get("--agent") ?? [],
+        apply: hasFlag(parsed, "--apply"),
+        uninstall: hasFlag(parsed, "--uninstall"),
+        statusOnly: hasFlag(parsed, "--status-only"),
+      });
+      const text = report.actions
+        .map((a) => `${a.agent}: ${a.status} (${a.path}) — ${a.detail}`)
+        .join("\n");
+      return succeed({ data: report, text });
+    }
     if (name === "mcp-config") return succeed(mcpConfig(parsed, env, cwd));
     if (name === "doctor") return succeed(doctor(env, cwd));
     const scopes = resolveScopes(env, cwd);
@@ -1145,7 +1226,14 @@ export async function main(
     }
     if (!existsSync(path)) throw new CliError("no-store", `no store at ${path}: run relembra init`);
     checkStoreHome(path);
-    store = openSqliteStore({ path });
+    const observational =
+      name === "audit" ||
+      name === "find" ||
+      name === "recall" ||
+      name === "zoom" ||
+      (name === "hook" && hasFlag(parsed, "--status-only"));
+    store =
+      (observational ? openSqliteStoreReadOnly({ path }) : undefined) ?? openSqliteStore({ path });
     if (server) {
       await serveStdio(cwd, env, scopes, store);
       const closing = store;

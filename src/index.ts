@@ -1,3 +1,12 @@
+export type {
+  AuditOptions,
+  AuditReport,
+  OverlapLead,
+  PossibleOneTimeLead,
+  StaleSummaryIssue,
+  SupersessionIssue,
+} from "./audit.js";
+export { auditMemories, formatAuditMarkdown, runAudit } from "./audit.js";
 export type { EventCursorInput } from "./cursor.js";
 export { decodeEventCursor, encodeEventCursor } from "./cursor.js";
 export type {

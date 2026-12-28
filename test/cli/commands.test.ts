@@ -472,6 +472,15 @@ describe("every command, end to end against the compiled binary", () => {
     expect(ok(box, ["handoff", "done", "--rev", revision])).toEqual({ state: "done" });
   });
 
+  cliTest("instructions, setup and audit return valid JSON", () => {
+    const ins = ok(box, ["instructions"]);
+    expect(typeof ins.instructions).toBe("string");
+    const setupRes = ok(box, ["setup", "--agent", "claude-code"]);
+    expect(setupRes.mode).toBe("dry-run");
+    const auditRes = ok(box, ["audit"]);
+    expect(Array.isArray(auditRes.supersessionIssues)).toBe(true);
+  });
+
   cliTest("every command in the table ran with --json and exit 0", () => {
     // `mcp` prints no JSON document: its stdout carries MCP messages only, --json or not. Its
     // end-to-end suite is test/cli/mcp.test.ts and test/cli/mcp-sdk.test.ts.
