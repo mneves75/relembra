@@ -12,6 +12,7 @@ import {
   type Provenance,
   redactedEvent,
   type SourceRevision,
+  type StoredMemory,
 } from "../model.js";
 import type {
   Carrier,
@@ -157,6 +158,8 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
     selectFence,
     upsertFence,
     selectRecall,
+    selectAuditMemories,
+    selectAuditTombstones,
     selectEvents,
     selectEventsPage,
     selectCheckpoint,
@@ -522,6 +525,24 @@ export function openSqliteStore(options: SqliteStoreOptions): SqliteStore {
           ).map(memoryFromRow),
         ),
       );
+    },
+
+    auditRecords({ scopes, retracted = [] }) {
+      return readSnapshot(() => {
+        const scopesJson = JSON.stringify(scopes);
+        const memories = (
+          selectAuditMemories.all(scopesJson, JSON.stringify(retracted)) as unknown as MemoryRow[]
+        ).map(memoryFromRow);
+        const tombs = (selectAuditTombstones.all(scopesJson) as unknown as TombstoneRow[]).map(
+          (tomb): StoredMemory => ({
+            id: tomb.id,
+            scope: tomb.scope,
+            seq: tomb.seq,
+            status: "redacted",
+          }),
+        );
+        return [...memories, ...tombs];
+      });
     },
 
     erasures() {
@@ -969,6 +990,26 @@ export function openSqliteStoreReadOnly(options: SqliteStoreOptions): SqliteStor
     LIMIT ?
   `,
   );
+  const selectAuditMemories = lazyStmt(
+    db,
+    `
+    SELECT ${MEMORY_COLUMNS}
+    FROM memories
+    WHERE scope IN (SELECT value FROM json_each(?))
+      AND (status IN ('live', 'superseded')
+        OR (status = 'retracted' AND scope IN (SELECT value FROM json_each(?))))
+    ORDER BY position
+  `,
+  );
+  const selectAuditTombstones = lazyStmt(
+    db,
+    `
+    SELECT id, scope, seq
+    FROM tombstones
+    WHERE scope IN (SELECT value FROM json_each(?))
+    ORDER BY seq, id
+  `,
+  );
   const selectLive = lazyStmt(
     db,
     `
@@ -1000,11 +1041,10 @@ export function openSqliteStoreReadOnly(options: SqliteStoreOptions): SqliteStor
     db,
     `
     SELECT p.seq, o.memory_id, p.carrier_id, p.carrier_kind
-    FROM erasure_pending AS p
-    JOIN erasure_outbox AS o ON o.seq = p.seq
-    WHERE p.seq > ?
+    FROM erasure_pending AS p JOIN erasure_outbox AS o ON o.seq = p.seq
+    WHERE p.seq IN (
+      SELECT DISTINCT seq FROM erasure_pending WHERE seq > ? ORDER BY seq LIMIT ?)
     ORDER BY p.seq, p.carrier_id
-    LIMIT ?
   `,
   );
   const countPending = lazyStmt(
@@ -1027,15 +1067,37 @@ export function openSqliteStoreReadOnly(options: SqliteStoreOptions): SqliteStor
 
   const readOnlyError = () =>
     Promise.reject(new Error("read-only store handle cannot perform writes"));
+  let queue: Promise<unknown> = Promise.resolve();
   let closed = false;
-  const runRead = <T>(work: () => T): Promise<T> => {
+  const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
     if (closed) return Promise.reject(new Error("store is closed"));
-    return withBusyRetry(busyTimeoutMs, work);
+    const next = queue.then(() => {
+      if (closed) throw new Error("store is closed");
+      return work();
+    });
+    queue = next.catch(() => undefined);
+    return next;
   };
+  const runRead = <T>(work: () => T): Promise<T> =>
+    enqueue(() => withBusyRetry(busyTimeoutMs, work));
+  const readSnapshot = <T>(read: () => T): Promise<T> =>
+    enqueue(() =>
+      withBusyRetry(busyTimeoutMs, () => {
+        db.exec("BEGIN");
+        try {
+          const result = read();
+          db.exec("COMMIT");
+          return result;
+        } catch (error) {
+          if (db.isTransaction) db.exec("ROLLBACK");
+          throw error;
+        }
+      }),
+    );
 
   return {
     getMemory(id) {
-      return runRead(() => {
+      return readSnapshot(() => {
         const row = selectMemory.get(id) as unknown as MemoryRow | undefined;
         if (row !== undefined) return memoryFromRow(row);
         const tomb = selectTombstone.get(id) as TombstoneRow | undefined;
@@ -1058,6 +1120,23 @@ export function openSqliteStoreReadOnly(options: SqliteStoreOptions): SqliteStor
         ).map(memoryFromRow),
       );
     },
+    auditRecords({ scopes, retracted = [] }) {
+      return readSnapshot(() => {
+        const scopesJson = JSON.stringify(scopes);
+        const memories = (
+          selectAuditMemories.all(scopesJson, JSON.stringify(retracted)) as unknown as MemoryRow[]
+        ).map(memoryFromRow);
+        const tombs = (selectAuditTombstones.all(scopesJson) as unknown as TombstoneRow[]).map(
+          (tomb): StoredMemory => ({
+            id: tomb.id,
+            scope: tomb.scope,
+            seq: tomb.seq,
+            status: "redacted",
+          }),
+        );
+        return [...memories, ...tombs];
+      });
+    },
     liveMemories({ scopes }) {
       return runRead(() =>
         (selectLive.all(JSON.stringify(scopes)) as unknown as MemoryRow[]).map(memoryFromRow),
@@ -1065,7 +1144,7 @@ export function openSqliteStoreReadOnly(options: SqliteStoreOptions): SqliteStor
     },
     findByTerms({ scopes, terms: queryTerms, choose }) {
       const unique = [...new Set(scopes)];
-      return runRead(() => {
+      return readSnapshot(() => {
         const chosen = choose(terms.read(unique, queryTerms));
         const rows = selectLiveByIds.all(
           JSON.stringify(chosen),
@@ -1080,7 +1159,7 @@ export function openSqliteStoreReadOnly(options: SqliteStoreOptions): SqliteStor
     },
     findTopByTerms({ scopes, terms: queryTerms, keepStopWords, limit }) {
       const unique = scopes.length <= 1 ? scopes : [...new Set(scopes)];
-      return runRead(() => {
+      return readSnapshot(() => {
         const hits = terms.findTop(unique, queryTerms, keepStopWords, limit);
         if (hits.length === 0) return [];
         const rows = fetchMemoriesByPositions(hits.map((hit) => hit.position));
@@ -1153,6 +1232,7 @@ export function openSqliteStoreReadOnly(options: SqliteStoreOptions): SqliteStor
     async close() {
       if (closed) return;
       closed = true;
+      await queue;
       db.close();
     },
   };
@@ -1321,6 +1401,26 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
     LIMIT ?
   `,
   );
+  const selectAuditMemories = lazyStmt(
+    db,
+    `
+    SELECT ${MEMORY_COLUMNS}
+    FROM memories
+    WHERE scope IN (SELECT value FROM json_each(?))
+      AND (status IN ('live', 'superseded')
+        OR (status = 'retracted' AND scope IN (SELECT value FROM json_each(?))))
+    ORDER BY position
+  `,
+  );
+  const selectAuditTombstones = lazyStmt(
+    db,
+    `
+    SELECT id, scope, seq
+    FROM tombstones
+    WHERE scope IN (SELECT value FROM json_each(?))
+    ORDER BY seq, id
+  `,
+  );
   const selectEvents = lazyStmt(
     db,
     `
@@ -1484,6 +1584,8 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
     selectFence,
     upsertFence,
     selectRecall,
+    selectAuditMemories,
+    selectAuditTombstones,
     selectEvents,
     selectEventsPage,
     selectCheckpoint,

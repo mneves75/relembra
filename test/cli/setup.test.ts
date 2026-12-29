@@ -128,4 +128,88 @@ describe("relembra setup (ownership-aware lossless config splicing)", () => {
       expect(readFileSync(badPath, "utf8")).toBe("{ broken json");
     });
   });
+
+  test("treats server and hook entries with extra user properties as conflicts on apply and uninstall", () => {
+    withTempDir((dir) => {
+      mkdirSync(join(dir, ".cursor"), { recursive: true });
+      const cursorPath = join(dir, ".cursor", "mcp.json");
+      const customCursor = JSON.stringify(
+        {
+          mcpServers: {
+            relembra: {
+              command: "/usr/local/bin/relembra",
+              args: ["mcp"],
+              env: { FOO: "1" },
+            },
+          },
+        },
+        null,
+        2,
+      );
+      writeFileSync(cursorPath, customCursor);
+
+      const opencodePath = join(dir, "opencode.json");
+      const customOpenCode = JSON.stringify(
+        {
+          mcp: {
+            relembra: {
+              type: "local",
+              command: ["/usr/local/bin/relembra", "mcp"],
+              env: { FOO: "1" },
+            },
+          },
+        },
+        null,
+        2,
+      );
+      writeFileSync(opencodePath, customOpenCode);
+
+      mkdirSync(join(dir, ".claude"), { recursive: true });
+      const claudePath = join(dir, ".claude", "settings.json");
+      const customClaude = JSON.stringify(
+        {
+          hooks: {
+            SessionStart: [
+              {
+                matcher: "startup",
+                hooks: [{ type: "command", command: "/usr/local/bin/relembra hook" }],
+              },
+            ],
+          },
+        },
+        null,
+        2,
+      );
+      writeFileSync(claudePath, customClaude);
+
+      const applyRes = runSetup({
+        cwd: dir,
+        command: "/usr/local/bin/relembra",
+        agents: ["cursor", "opencode"],
+        apply: true,
+        uninstall: false,
+        statusOnly: false,
+      });
+      expect(applyRes.actions.map((a) => a.status)).toEqual(["conflict", "conflict"]);
+      expect(readFileSync(cursorPath, "utf8")).toBe(customCursor);
+      expect(readFileSync(opencodePath, "utf8")).toBe(customOpenCode);
+
+      const uninstallRes = runSetup({
+        cwd: dir,
+        command: "/usr/local/bin/relembra",
+        agents: ["cursor", "opencode", "claude-code"],
+        apply: true,
+        uninstall: true,
+        statusOnly: false,
+      });
+      expect(uninstallRes.actions.map((a) => a.status)).toEqual([
+        "conflict",
+        "conflict",
+        "unchanged",
+      ]);
+      expect(readFileSync(cursorPath, "utf8")).toBe(customCursor);
+      expect(readFileSync(opencodePath, "utf8")).toBe(customOpenCode);
+      expect(readFileSync(claudePath, "utf8")).toBe(customClaude);
+    });
+  });
 });

@@ -249,11 +249,17 @@ export async function runAudit(
   const owned = new Set(principal.owned ?? []);
   const retracted = scopes.filter((scope) => owned.has(scope));
   const pendingErasures = await store.pendingErasureCount();
-  const records = await store.recall({
-    scopes,
-    limit: 100_000,
-    ...(retracted.length === 0 ? {} : { retracted }),
-  });
+  const records =
+    store.auditRecords !== undefined
+      ? await store.auditRecords({
+          scopes,
+          ...(retracted.length === 0 ? {} : { retracted }),
+        })
+      : await store.recall({
+          scopes,
+          limit: 100_000,
+          ...(retracted.length === 0 ? {} : { retracted }),
+        });
   return auditMemories(records, scopes, pendingErasures, options);
 }
 

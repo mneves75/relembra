@@ -62,4 +62,67 @@ describe("openSqliteStoreReadOnly", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("pendingErasures paginates by distinct seq instead of truncating carriers", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "relembra-ro-page-"));
+    const dbPath = join(dir, "memory.db");
+    try {
+      const rw = openSqliteStore({ path: dbPath });
+      const principal = {
+        id: "u",
+        readable: ["s"],
+        writable: ["s"],
+        promotable: [],
+        owned: ["s"],
+        trustCeiling: "agent" as const,
+      };
+      const mem = createRelembra({ store: rw, policy: () => principal });
+      const saved = await mem.note(null, {
+        scope: "s",
+        text: "Temporary secret token note.",
+        provenance: { agent: "a", harness: "h", model: "m", host: "local", trust: "agent" },
+      });
+      await rw.recordExposure({
+        carrier: { id: "carrier-a", kind: "mcp" },
+        memoryIds: [saved.id],
+        at: Date.now(),
+      });
+      await rw.recordExposure({
+        carrier: { id: "carrier-b", kind: "mcp" },
+        memoryIds: [saved.id],
+        at: Date.now(),
+      });
+      const second = await mem.note(null, {
+        scope: "s",
+        text: "Another temporary note.",
+        provenance: { agent: "a", harness: "h", model: "m", host: "local", trust: "agent" },
+      });
+      await rw.recordExposure({
+        carrier: { id: "carrier-c", kind: "mcp" },
+        memoryIds: [second.id],
+        at: Date.now(),
+      });
+      await mem.redact(null, { memoryId: saved.id });
+      await mem.redact(null, { memoryId: second.id });
+
+      const ro = openSqliteStoreReadOnly({ path: dbPath });
+      if (ro === undefined) throw new Error("expected read-only store handle");
+      try {
+        const page1 = await ro.pendingErasures({ after: 0, limit: 1 });
+        expect(page1).toHaveLength(1);
+        const first = page1[0];
+        if (first === undefined) throw new Error("expected first pending erasure row");
+        expect(first.carriers.map((c) => c.id)).toEqual(["carrier-a", "carrier-b"]);
+
+        const page2 = await ro.pendingErasures({ after: first.seq, limit: 1 });
+        expect(page2).toHaveLength(1);
+        expect(page2[0]?.carriers.map((c) => c.id)).toEqual(["carrier-c"]);
+      } finally {
+        await ro.close();
+        await rw.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

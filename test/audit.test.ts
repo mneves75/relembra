@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { auditMemories, formatAuditMarkdown } from "../src/audit.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { auditMemories, formatAuditMarkdown, runAudit } from "../src/audit.js";
 import type { Memory, StoredMemory } from "../src/model.js";
+import { createRelembra } from "../src/relembra.js";
+import { openSqliteStore, openSqliteStoreReadOnly } from "../src/sqlite/index.js";
 
 function mem(id: string, text: string, overrides: Partial<Memory> = {}): Memory {
   return {
@@ -83,5 +88,63 @@ describe("auditMemories (deterministic read-only hygiene)", () => {
     const md = formatAuditMarkdown(report);
     expect(md).toContain("# relembra audit");
     expect(md).toContain("similarity is not contradiction");
+  });
+
+  test("runAudit inspects superseded chains and tombstones over SQLite RW and RO stores", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "relembra-audit-sql-"));
+    const dbPath = join(dir, "memory.db");
+    const principal = {
+      id: "owner",
+      readable: ["proj/a"],
+      writable: ["proj/a"],
+      promotable: [],
+      owned: ["proj/a"],
+      trustCeiling: "owner" as const,
+    };
+    const prov = { agent: "a", harness: "h", model: "m", host: "local", trust: "owner" as const };
+    const rw = openSqliteStore({ path: dbPath });
+    try {
+      const mem = createRelembra({ store: rw, policy: () => principal });
+      const oldRet = await mem.note(null, {
+        scope: "proj/a",
+        text: "Old deployment port 3000.",
+        provenance: prov,
+      });
+      const repRet = await mem.supersede(null, {
+        memoryId: oldRet.id,
+        text: "New deployment port 4000.",
+        provenance: prov,
+      });
+      await mem.retract(null, { memoryId: repRet.id });
+
+      const oldRed = await mem.note(null, {
+        scope: "proj/a",
+        text: "Old cache endpoint alpha.",
+        provenance: prov,
+      });
+      const repRed = await mem.supersede(null, {
+        memoryId: oldRed.id,
+        text: "New cache endpoint beta.",
+        provenance: prov,
+      });
+      await mem.redact(null, { memoryId: repRed.id });
+
+      const rwReport = await runAudit(rw, principal);
+      expect(rwReport.supersessionIssues.map((i) => `${i.memoryId}:${i.kind}`).sort()).toEqual(
+        [`${oldRed.id}:redacted-target`, `${oldRet.id}:retracted-target`].sort(),
+      );
+
+      const ro = openSqliteStoreReadOnly({ path: dbPath });
+      if (ro === undefined) throw new Error("expected read-only store handle");
+      try {
+        const roReport = await runAudit(ro, principal);
+        expect(roReport.supersessionIssues).toEqual(rwReport.supersessionIssues);
+      } finally {
+        await ro.close();
+      }
+    } finally {
+      await rw.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

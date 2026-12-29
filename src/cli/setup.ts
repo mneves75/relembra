@@ -129,19 +129,33 @@ function parseExistingJson(filePath: string): {
 }
 
 function matchesOwnedServer(entry: unknown, command: string): boolean {
-  if (!isPlainObject(entry)) return false;
+  if (!isPlainObject(entry) || Object.keys(entry).length !== 2) return false;
   const args = entry["args"];
   return (
     entry["command"] === command && Array.isArray(args) && args.length === 1 && args[0] === "mcp"
   );
 }
 
+function matchesOwnedOpenCodeServer(entry: unknown, command: string): boolean {
+  if (!isPlainObject(entry) || Object.keys(entry).length !== 2) return false;
+  const cmd = entry["command"];
+  return (
+    entry["type"] === "local" &&
+    Array.isArray(cmd) &&
+    cmd.length === 2 &&
+    cmd[0] === command &&
+    cmd[1] === "mcp"
+  );
+}
+
 function matchesOwnedHookGroup(entry: unknown, command: string): boolean {
-  if (!isPlainObject(entry)) return false;
+  if (!isPlainObject(entry) || Object.keys(entry).length !== 1) return false;
   const hooks = entry["hooks"];
   if (!Array.isArray(hooks) || hooks.length !== 1) return false;
   const first = hooks[0];
-  if (!isPlainObject(first) || first["type"] !== "command") return false;
+  if (!isPlainObject(first) || Object.keys(first).length !== 2 || first["type"] !== "command") {
+    return false;
+  }
   const cmd = first["command"];
   return (
     typeof cmd === "string" &&
@@ -181,12 +195,7 @@ function applyJsonConfig(
       const entry = servers["relembra"];
       const owned =
         mcpKey === "mcp"
-          ? isPlainObject(entry) &&
-            entry["type"] === "local" &&
-            Array.isArray(entry["command"]) &&
-            entry["command"].length === 2 &&
-            entry["command"][0] === command &&
-            entry["command"][1] === "mcp"
+          ? matchesOwnedOpenCodeServer(entry, command)
           : matchesOwnedServer(entry, command);
       if (owned) {
         delete servers["relembra"];
@@ -236,10 +245,7 @@ function applyJsonConfig(
     if (JSON.stringify(existing) !== JSON.stringify(desiredServer)) {
       const owned =
         mcpKey === "mcp"
-          ? isPlainObject(existing) &&
-            existing["type"] === "local" &&
-            Array.isArray(existing["command"]) &&
-            existing["command"][1] === "mcp"
+          ? matchesOwnedOpenCodeServer(existing, command)
           : matchesOwnedServer(existing, command);
       if (!owned) {
         return {

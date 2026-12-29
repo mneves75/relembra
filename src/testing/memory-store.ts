@@ -222,6 +222,19 @@ export function createMemoryStore(): Store {
         .slice(0, limit) as Memory[];
     },
 
+    async auditRecords({ scopes, retracted = [] }) {
+      const readable = new Set(scopes);
+      const owned = new Set(retracted);
+      return [...committed.memories.values()].filter(
+        (memory) =>
+          readable.has(memory.scope) &&
+          (memory.status === "live" ||
+            memory.status === "superseded" ||
+            memory.status === "redacted" ||
+            (memory.status === "retracted" && owned.has(memory.scope))),
+      );
+    },
+
     async erasures() {
       return [...committed.erasures].sort((x, y) => x.seq - y.seq);
     },
