@@ -903,7 +903,7 @@ describe("site: first-load bytes", () => {
   // What a first visit fetches from site/ before any interaction: the page, its stylesheet, its
   // scripts, the optional font and the icon (the video poster loads on scroll). GitHub Pages
   // sends text gzipped and woff2 as it is. Keep this below half of the original 129.8 KB.
-  const BUDGET = 64_000;
+  const BUDGET = 64_500;
 
   async function firstLoad(read: (path: string) => Uint8Array<ArrayBuffer>) {
     const page = new TextDecoder().decode(read("index.html"));

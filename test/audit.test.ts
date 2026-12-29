@@ -92,7 +92,7 @@ describe("auditMemories (deterministic read-only hygiene)", () => {
 
   test("runAudit inspects superseded chains and tombstones over SQLite RW and RO stores", async () => {
     const dir = mkdtempSync(join(tmpdir(), "relembra-audit-sql-"));
-    const dbPath = join(dir, "memory.db");
+    const dbPath = join(dir, "store", "memory.db");
     const principal = {
       id: "owner",
       readable: ["proj/a"],
