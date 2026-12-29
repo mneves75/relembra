@@ -15,6 +15,8 @@ export interface Rendering {
    * a rendering the egress filter left empty (or only white space) carries none.
    */
   readonly memoryIds: readonly MemoryId[];
+  /** True when the query/topic yielded zero indexable search terms (distinct from 0 matches). */
+  readonly emptyQueryTerms?: boolean;
 }
 
 /** Which rendering a frame wraps. `find` is ranked find results (`findRendering`, `relembra mcp`). */

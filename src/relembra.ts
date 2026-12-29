@@ -451,8 +451,11 @@ export function createRelembra<Context>(options: RelembraOptions<Context>): Rele
     }
   }
 
-  /** find for a checked principal: the read checks, then BM25 over its live memories. */
-  async function findRanked(principal: Principal, input: FindInput): Promise<Ranked[]> {
+  /** find for a checked principal: the read checks, exact-id fast path, then BM25 over live memories. */
+  async function findRanked(
+    principal: Principal,
+    input: FindInput,
+  ): Promise<{ readonly results: Ranked[]; readonly emptyQueryTerms: boolean }> {
     const { scope, query } = input;
     if (scope !== undefined && !principal.readable.includes(scope)) {
       throw new ScopeDeniedError("read");
@@ -464,20 +467,36 @@ export function createRelembra<Context>(options: RelembraOptions<Context>): Rele
     if (typeof query !== "string" || query.length > MAX_QUERY_LENGTH) {
       throw new RangeError(`find query must be a string of at most ${MAX_QUERY_LENGTH} characters`);
     }
-    const parsed = parseQuery(query);
-    // Nothing can match a query without tokens, so the store is not read at all.
-    if (parsed.terms.length === 0) return [];
     // Each scope once: a scope listed twice must not count its memories twice in N.
     const scopes = [...new Set(scope === undefined ? principal.readable : [scope])];
+    const trimmed = query.trim();
+    if (
+      store.getMemory !== undefined &&
+      trimmed !== "" &&
+      !/\s/.test(trimmed) &&
+      trimmed.isWellFormed() &&
+      utf8Bytes(trimmed) <= MAX_ID_BYTES
+    ) {
+      const exact = await store.getMemory(trimmed);
+      if (exact !== undefined && exact.status === "live" && scopes.includes(exact.scope)) {
+        return { results: [{ memory: exact, score: 1e9 }], emptyQueryTerms: false };
+      }
+    }
+    const parsed = parseQuery(query);
+    // Nothing can match a query without tokens, so the store is not read at all.
+    if (parsed.terms.length === 0) return { results: [], emptyQueryTerms: true };
     if (store.findTopByTerms !== undefined) {
-      return [
-        ...(await store.findTopByTerms({
-          scopes,
-          terms: parsed.terms,
-          keepStopWords: parsed.keepStopWords,
-          limit,
-        })),
-      ];
+      return {
+        results: [
+          ...(await store.findTopByTerms({
+            scopes,
+            terms: parsed.terms,
+            keepStopWords: parsed.keepStopWords,
+            limit,
+          })),
+        ],
+        emptyQueryTerms: false,
+      };
     }
     const scores = new Map<MemoryId, number>();
     const memories = await store.findByTerms({
@@ -489,7 +508,10 @@ export function createRelembra<Context>(options: RelembraOptions<Context>): Rele
         return best.map((scored) => scored.memoryId);
       },
     });
-    return memories.map((memory) => ({ memory, score: scores.get(memory.id) as number }));
+    return {
+      results: memories.map((memory) => ({ memory, score: scores.get(memory.id) as number })),
+      emptyQueryTerms: false,
+    };
   }
 
   return {
@@ -946,7 +968,7 @@ export function createRelembra<Context>(options: RelembraOptions<Context>): Rele
     },
 
     async find(context, input) {
-      return findRanked(await policy(context), input);
+      return (await findRanked(await policy(context), input)).results;
     },
 
     async findRendering(context, input) {
@@ -954,12 +976,13 @@ export function createRelembra<Context>(options: RelembraOptions<Context>): Rele
       const carrier = checkCarrier(input.carrier);
       const budgetBytes = checkBudget(input.budgetBytes ?? DEFAULT_BUDGET_BYTES);
       return exposed(carrier, async () => {
-        const ranked = await findRanked(principal, input);
+        const { results: ranked, emptyQueryTerms } = await findRanked(principal, input);
         const entries = findEntries(
           ranked.map((result) => result.memory),
           budgetBytes,
         );
-        return fitRendering("find", entries, budgetBytes, egress, principal);
+        const rendered = await fitRendering("find", entries, budgetBytes, egress, principal);
+        return emptyQueryTerms ? { ...rendered, emptyQueryTerms: true } : rendered;
       });
     },
 
@@ -1000,11 +1023,12 @@ export function createRelembra<Context>(options: RelembraOptions<Context>): Rele
       }
       const scopes = scope === undefined ? principal.readable : [scope];
       return exposed(carrier, async () => {
+        const parsed = parseQuery(topic);
+        if (parsed.terms.length === 0) {
+          const rendered = await fitRendering("brief", [], budgetBytes, egress, principal);
+          return { ...rendered, emptyQueryTerms: true };
+        }
         if (store.briefCandidates !== undefined) {
-          const parsed = parseQuery(topic);
-          if (parsed.terms.length === 0) {
-            return fitRendering("brief", [], budgetBytes, egress, principal);
-          }
           const uniqueScopes = [...new Set(scopes)];
           if (uniqueScopes.length === 0) {
             return fitRendering("brief", [], budgetBytes, egress, principal);
@@ -1616,7 +1640,7 @@ function visible(principal: Principal, stored: StoredMemory | undefined): Stored
   return stored;
 }
 
-function checkMemoryId(memoryId: unknown): void {
+export function checkMemoryId(memoryId: unknown): void {
   if (typeof memoryId !== "string") throw new TypeError("a memory id must be a string");
   checkName("memory id", memoryId);
 }

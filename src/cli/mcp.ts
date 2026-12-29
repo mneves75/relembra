@@ -230,7 +230,11 @@ const TOOL_HANDLERS: Readonly<Record<string, ToolHandler>> = {
       ...optBudget(args.budget),
       carrier: host.carrier,
     });
-    return { text: rendering.text };
+    return {
+      text: rendering.emptyQueryTerms
+        ? `${rendering.text}\n[emptyQueryTerms: query yielded no searchable terms; rephrase with concrete words]`
+        : rendering.text,
+    };
   },
   async brief(host, args) {
     const rendering = await host.relembra.brief(null, {
@@ -238,7 +242,11 @@ const TOOL_HANDLERS: Readonly<Record<string, ToolHandler>> = {
       ...optBudget(args.budget),
       carrier: host.carrier,
     });
-    return { text: rendering.text };
+    return {
+      text: rendering.emptyQueryTerms
+        ? `${rendering.text}\n[emptyQueryTerms: topic yielded no searchable terms; rephrase with concrete words]`
+        : rendering.text,
+    };
   },
   async wake(host, args) {
     const scopes =

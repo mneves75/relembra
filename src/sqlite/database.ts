@@ -591,6 +591,52 @@ export function openDatabase(
 }
 
 /**
+ * Opens an existing store strictly read-only for observational reads when the schema is current and
+ * no WAL scrub is pending. Never uses `immutable=1` and never creates sidecars: returns `undefined`
+ * when the store is WAL-mode without sidecars, needs migration, needs recovery, or has a pending
+ * WAL scrub so the caller falls back to `openDatabase`.
+ */
+export function openReadOnlyLiveDatabase(
+  rawPath: string,
+  busyTimeoutMs: number,
+): { readonly path: string; readonly db: DatabaseSync } | undefined {
+  const checkedTimeout = checkBusyTimeout(busyTimeoutMs);
+  const path = resolveStorePath(rawPath);
+  if (!existsSync(path)) return undefined;
+  checkOwnerOnly(path);
+  const sidecars = existsSync(`${path}-wal`) || existsSync(`${path}-shm`);
+  if (!sidecars && walInHeader(path)) return undefined;
+  if (existsSync(`${path}-wal`) && !existsSync(`${path}-shm`)) return undefined;
+  const parameters = sidecars ? "mode=ro&readonly_shm=1" : "mode=ro";
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(`${pathToFileURL(path).href}?${parameters}`, {
+      readOnly: true,
+      defensive: true,
+    });
+    db.exec(`PRAGMA busy_timeout = ${checkedTimeout}`);
+    const version = schemaVersion(db);
+    if (version !== MIGRATIONS.length) {
+      db.close();
+      return undefined;
+    }
+    const scrub = db.prepare("SELECT redacted, scrubbed FROM wal_scrub WHERE id = 1").get() as
+      | { redacted: number; scrubbed: number }
+      | undefined;
+    if (scrub !== undefined && scrub.redacted > scrub.scrubbed) {
+      db.close();
+      return undefined;
+    }
+    return { path, db };
+  } catch (error) {
+    db?.close();
+    if (needsWriter(error)) return undefined;
+    if (isBusy(error)) throw new StoreBusyError(checkedTimeout, { cause: error });
+    throw error;
+  }
+}
+
+/**
  * Closes a write-capable connection that is refusing the file without letting that close change
  * it. The last connection to close a WAL store checkpoints the WAL into the main file and deletes
  * the WAL and -shm: for a newer schema that another process committed after the read-only probe,

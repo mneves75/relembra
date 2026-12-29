@@ -208,4 +208,26 @@ describe("erasure: what a session-start hook put in a session is recorded under 
       expect(ok(box, ["check"]).erasurePending).toEqual({ work: 1, carriers: 1 });
     },
   );
+
+  cliTest(
+    "hook --status-only emits compact prompt-cache-safe line without recording exposures",
+    () => {
+      box = sandbox();
+      ok(box, ["init"]);
+      ok(box, ["note", "The lantern is in the shed."]);
+      const result = run(box, ["hook", "--status-only"]);
+      expect(result.status).toBe(0);
+      const parsed = JSON.parse(result.stdout) as {
+        hookSpecificOutput: { additionalContext: string };
+      };
+      expect(parsed.hookSpecificOutput.additionalContext).toContain("1 live memory");
+      expect(parsed.hookSpecificOutput.additionalContext).not.toContain("lantern");
+      const db = new DatabaseSync(box.store);
+      try {
+        expect(db.prepare("SELECT count(*) AS n FROM exposures").get()).toEqual({ n: 0 });
+      } finally {
+        db.close();
+      }
+    },
+  );
 });

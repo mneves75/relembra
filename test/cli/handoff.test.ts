@@ -294,3 +294,35 @@ cliTest("MCP and CLI share state and compare revisions, with no scope or path ar
     },
   ]);
 });
+
+cliTest("handoff --ttl validates duration and expires hints/resume/take cleanly", () => {
+  start();
+  refused(box, [...save, "--ttl", "10s", text], 2, "usage");
+  refused(box, [...save, "--ttl", "999d", text], 2, "usage");
+  refused(box, [...save, "--ttl", "bogus", text], 2, "usage");
+  const saved = ok(box, [...save, "--ttl", "5m", text]);
+  expect(typeof saved.expiresAt).toBe("string");
+  expect(ok(box, resume).expiresAt).toBe(saved.expiresAt);
+  expect(ok(box, ["hook"]).hookSpecificOutput.additionalContext).toContain("handoff resume");
+
+  // Force expiration directly in the disposable SQLite checkpoint DB.
+  const dbPath = join(box.relembraHome, "handoffs", "active.db");
+  const db = new DatabaseSync(dbPath);
+  const expiredBody = JSON.stringify({
+    revision: saved.revision,
+    agent: "unknown",
+    text,
+    state: "open",
+    savedAt: "2020-01-01T00:00:00.000Z",
+    expiresAt: "2020-01-01T00:05:00.000Z",
+    snapshot: saved.snapshot,
+  });
+  db.prepare("UPDATE active SET body = ? WHERE revision = ?").run(expiredBody, saved.revision);
+  db.close();
+
+  expect(ok(box, ["hook"]).hookSpecificOutput.additionalContext).not.toContain("handoff resume");
+  refused(box, resume, 1, "not-found");
+  // Saving without --rev cleanly replaces an expired checkpoint.
+  const replacement = ok(box, [...save, "fresh after expiry"]);
+  expect(replacement.text).toBe("fresh after expiry");
+});

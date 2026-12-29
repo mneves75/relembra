@@ -137,6 +137,16 @@ export interface StoreRecallQuery {
   readonly retracted?: readonly Scope[];
 }
 
+/**
+ * What audit reads: every live and superseded memory in `scopes`, every retracted memory in
+ * `scopes` that are also in `retracted`, and every tombstone in `scopes` (as a redacted record).
+ */
+export interface StoreAuditQuery {
+  readonly scopes: readonly Scope[];
+  /** Scopes whose retracted memories are returned too. None when absent. */
+  readonly retracted?: readonly Scope[];
+}
+
 /** What wake, brief and pending read: every live memory in `scopes`. */
 export interface StoreLiveQuery {
   readonly scopes: readonly Scope[];
@@ -300,12 +310,23 @@ export interface StoreEventsQuery {
 /** The place memories persist. */
 export interface Store {
   /**
+   * Optional read-only lookup of a single stored memory (any status) by id. Lets `find` satisfy
+   * an exact-id fast path without opening a write transaction.
+   */
+  getMemory?(id: MemoryId): Promise<StoredMemory | undefined>;
+  /**
    * Runs `work` atomically: every write it made commits when it resolves, and none does when it
    * rejects. Transactions on one store do not interleave.
    */
   transaction<T>(work: (tx: StoreTransaction) => Promise<T>): Promise<T>;
   /** Filters by scope in the read itself, so nothing outside `query.scopes` is loaded. */
   recall(query: StoreRecallQuery): Promise<readonly Memory[]>;
+  /**
+   * Optional single-snapshot read for `runAudit`: returns live and superseded memories in
+   * `query.scopes`, retracted memories in `query.scopes ∩ query.retracted`, and tombstones in
+   * `query.scopes` as redacted records.
+   */
+  auditRecords?(query: StoreAuditQuery): Promise<readonly StoredMemory[]>;
   /**
    * Returns every live memory (not retracted, redacted or superseded) in `query.scopes`, filtered
    * by scope in the read itself. No limit and no text filter: brief ranks the whole set, and a
