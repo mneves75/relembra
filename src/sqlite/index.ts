@@ -1071,10 +1071,7 @@ export function openSqliteStoreReadOnly(options: SqliteStoreOptions): SqliteStor
   let closed = false;
   const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
     if (closed) return Promise.reject(new Error("store is closed"));
-    const next = queue.then(() => {
-      if (closed) throw new Error("store is closed");
-      return work();
-    });
+    const next = queue.then(work);
     queue = next.catch(() => undefined);
     return next;
   };

@@ -185,14 +185,15 @@ describe("relembra setup (ownership-aware lossless config splicing)", () => {
       const applyRes = runSetup({
         cwd: dir,
         command: "/usr/local/bin/relembra",
-        agents: ["cursor", "opencode"],
+        agents: ["cursor", "opencode", "claude-code"],
         apply: true,
         uninstall: false,
         statusOnly: false,
       });
-      expect(applyRes.actions.map((a) => a.status)).toEqual(["conflict", "conflict"]);
+      expect(applyRes.actions.map((a) => a.status)).toEqual(["conflict", "conflict", "conflict"]);
       expect(readFileSync(cursorPath, "utf8")).toBe(customCursor);
       expect(readFileSync(opencodePath, "utf8")).toBe(customOpenCode);
+      expect(readFileSync(claudePath, "utf8")).toBe(customClaude);
 
       const uninstallRes = runSetup({
         cwd: dir,
@@ -205,7 +206,7 @@ describe("relembra setup (ownership-aware lossless config splicing)", () => {
       expect(uninstallRes.actions.map((a) => a.status)).toEqual([
         "conflict",
         "conflict",
-        "unchanged",
+        "conflict",
       ]);
       expect(readFileSync(cursorPath, "utf8")).toBe(customCursor);
       expect(readFileSync(opencodePath, "utf8")).toBe(customOpenCode);

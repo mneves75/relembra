@@ -117,6 +117,14 @@ describe("openSqliteStoreReadOnly", () => {
         const page2 = await ro.pendingErasures({ after: first.seq, limit: 1 });
         expect(page2).toHaveLength(1);
         expect(page2[0]?.carriers.map((c) => c.id)).toEqual(["carrier-c"]);
+
+        // An already-enqueued read must drain cleanly while close() awaits queue; new calls reject.
+        if (ro.getMemory === undefined) throw new Error("expected getMemory");
+        const inflight = ro.getMemory(saved.id);
+        const closing = ro.close();
+        expect((await inflight)?.status).toBe("redacted");
+        await closing;
+        await expect(ro.getMemory(saved.id)).rejects.toThrow(/closed/);
       } finally {
         await ro.close();
         await rw.close();

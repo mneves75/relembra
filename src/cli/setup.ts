@@ -163,6 +163,21 @@ function matchesOwnedHookGroup(entry: unknown, command: string): boolean {
   );
 }
 
+function referencesRelembraHook(entry: unknown, command: string): boolean {
+  if (!isPlainObject(entry)) return false;
+  const hooks = entry["hooks"];
+  if (!Array.isArray(hooks)) return false;
+  const prefix = `${command} hook`;
+  return hooks.some((h) => {
+    if (!isPlainObject(h)) return false;
+    const cmd = h["command"];
+    return (
+      typeof cmd === "string" &&
+      (cmd === prefix || cmd === `${prefix} --status-only` || cmd.startsWith(`${prefix} `))
+    );
+  });
+}
+
 function applyJsonConfig(
   agent: SetupAgent,
   filePath: string,
@@ -219,6 +234,9 @@ function applyJsonConfig(
         else next["hooks"]["SessionStart"] = kept;
         if (Object.keys(next["hooks"]).length === 0) delete next["hooks"];
       }
+      if (kept.some((entry) => referencesRelembraHook(entry, command))) {
+        conflicts.push("hooks.SessionStart relembra entry was modified by user");
+      }
     }
 
     if (conflicts.length > 0 && !changed) {
@@ -274,6 +292,14 @@ function applyJsonConfig(
         changed = true;
       }
     } else {
+      if (list.some((entry) => referencesRelembraHook(entry, command))) {
+        return {
+          agent,
+          path: filePath,
+          status: "conflict",
+          detail: "existing SessionStart hook for relembra is customized; leaving untouched",
+        };
+      }
       list.push(desiredHookGroup);
       changed = true;
     }
