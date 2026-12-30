@@ -40,9 +40,9 @@
     {
       "id": "store",
       "command": "scripts/with-postgres.sh bun test ./test/blood.test.ts",
-      "expected": "With RELEMBRA_BLOOD_TEST_BINARY, both durable suites pass without skips",
-      "status": "pending",
-      "evidence": null
+      "expected": "With RELEMBRA_BLOOD_TEST_BINARY, both durable suites pass",
+      "status": "passed",
+      "evidence": "69 SQLite cases plus 68 PostgreSQL cases on the same native 0.5.0 binary, in separate groups. The PostgreSQL run used the pinned 17.11 image."
     },
     {
       "id": "gate",

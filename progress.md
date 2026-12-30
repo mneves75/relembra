@@ -1,4 +1,2 @@
-- Reproduced a lost COMMIT reply, a reset SQLite data version and stale page
-  versions. The adapter now preserves uncertainty and frames input on LF only.
-- Applied the five mobile review passes in order. Verified the regenerated page
-  and documented the browser measurements and device limits.
+- Built the pinned TypeScript CLI and verified all 137 optional native store
+  cases against Blood 0.5.0. The two backends ran separately with disposable data.

@@ -12,7 +12,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
   `createRelembra` policies and callbacks. Existing imports and schemas stay valid.
 - Add the instructions, setup and memory audit commands. Harden handoff validation
   and support read-only SQLite observations with an up-to-date schema.
-
+- Keep the public demo usable with large text and touch input. Preserve emoji
+  boundaries and the position of the save button when examples change.
 - Say in each MCP and pi-durable tool description what the tool returns, which scopes it can
   change, how `find` differs from `brief`, that each branch keeps its own handoff checkpoint, and
   that a stale handoff revision is refused. `retract` and `supersede` say that a session outside a
