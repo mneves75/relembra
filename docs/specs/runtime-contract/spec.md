@@ -1,6 +1,6 @@
 # Native storage for a JavaScript host
 
-Status: In progress
+Status: Shipped
 
 A Node or Bun host can pass a native Blood store to `createRelembra`, including when
 using policy, identity, egress, retention, transfer or the pi-durable adapter. The host

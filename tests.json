@@ -46,10 +46,10 @@
     },
     {
       "id": "gate",
-      "command": "scripts/check-release.sh",
-      "expected": "Committed inputs, package, binary, benchmark and eval accepted",
-      "status": "pending",
-      "evidence": null
+      "command": "RELEMBRA_BLOOD_TEST_BINARY=\"$BLOOD_BIN\" scripts/check-release.sh",
+      "expected": "Identical committed inputs, verified artifacts, full suite, eval and strict latency",
+      "status": "passed",
+      "evidence": "All 13 steps passed on 9d199e99abf598b5e1e5730f9c0bdcb87ad4554b. Bun 265 + 1955 passed and 25 Windows skips, Node 140 passed, raw warm find p95 Bun 2.674166000000014 ms, Node 5.092624999999998 ms. See docs/eval/release-1.0.0-beta.23.md for the earlier failed run."
     },
     {
       "id": "web",
@@ -62,8 +62,8 @@
       "id": "review",
       "command": "git diff --check origin/main...HEAD && gitleaks git --redact=100",
       "expected": "Clean candidate and separate standards and spec reviews",
-      "status": "pending",
-      "evidence": null
+      "status": "passed",
+      "evidence": "Independent reviews identified eight fixes. A separate verification confirmed the fixes and requested explicit proof of native execution. The retained tarball now prints the verified digest inside both successful Blood branches. Both consumers reject 0.4.0."
     },
     {
       "id": "connection",
@@ -71,6 +71,13 @@
       "expected": "A lost commit reply stays uncertain through close",
       "status": "passed",
       "evidence": "The negative control originally returned disconnected. The healthy and lost-reply checks now pass."
+    },
+    {
+      "id": "package",
+      "command": "node scripts/pack-smoke.ts --tarball \"$TARBALL\" && bun scripts/pack-smoke.ts --tarball \"$TARBALL\"",
+      "expected": "Both installed consumers verify the host, native SQLite read-only, private backup, reopen and Unicode",
+      "status": "passed",
+      "evidence": "Node 26.15.0 and Bun 1.4.4 verified tarball 46a6815b4e066796bd1c0789a3dcae04e1dd011cc6415f390b74cac0f82e2952 with Blood 5ea6097a35fa0f5f47da2b9d564dc147c2cb35bab6b115e8fe113284fa98e1cc. Both rejected the 0.4.0 control."
     }
   ]
 }
