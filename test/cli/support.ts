@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { RELEMBRA_VERSION } from "../../src/version.js";
 import { windowsSid } from "../platform-support.js";
 
 export const ROOT = join(import.meta.dir, "..", "..");
@@ -32,6 +33,12 @@ function resolveBinary(): string | undefined {
   }
   return existsSync(path) ? path : undefined;
 }
+
+// Native conformance is explicit on both inputs. The regular suite, including
+// every CI binary, always expects this repository's version and SQLite-only CLI.
+export const BLOOD_TARGET =
+  Boolean(RELEMBRA_BINARY) && RELEMBRA_BINARY === process.env["RELEMBRA_BLOOD_TEST_BINARY"];
+export const CLI_VERSION = BLOOD_TARGET ? "0.5.0" : RELEMBRA_VERSION;
 
 const binary = resolveBinary();
 if (binary === undefined) {

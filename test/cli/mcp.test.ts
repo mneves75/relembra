@@ -9,7 +9,6 @@ import { join } from "node:path";
 import { integrationOpId } from "../../src/ops.js";
 import { createRelembra } from "../../src/relembra.js";
 import { openSqliteStore } from "../../src/sqlite/index.js";
-import { RELEMBRA_VERSION } from "../../src/version.js";
 import {
   call,
   type Id,
@@ -23,7 +22,17 @@ import {
   SUPPORTED_VERSIONS,
   toolText,
 } from "./mcp-support.js";
-import { cliTest, exportedText, ok, ROOT, run, type Sandbox, sandbox, USER } from "./support.js";
+import {
+  CLI_VERSION,
+  cliTest,
+  exportedText,
+  ok,
+  ROOT,
+  run,
+  type Sandbox,
+  sandbox,
+  USER,
+} from "./support.js";
 
 const MAX = 1_048_576;
 const boxes: Sandbox[] = [];
@@ -114,7 +123,7 @@ describe("initialize-based MCP sessions over the compiled binary", () => {
           capabilities: { tools: {} },
           serverInfo: {
             name: "relembra",
-            version: RELEMBRA_VERSION,
+            version: CLI_VERSION,
             ...(version >= SUPPORTED_VERSIONS[2] ? { title: "relembra" } : {}),
           },
           instructions: result.byId("discover").result.instructions,
@@ -558,7 +567,7 @@ describe("server/discover, tools/list: required metadata, resultType and cache f
     expect(result.supportedVersions).toEqual(SUPPORTED_VERSIONS);
     expect(result.capabilities).toEqual({ tools: {} });
     expect(result._meta).toEqual({
-      "io.modelcontextprotocol/serverInfo": { name: "relembra", version: RELEMBRA_VERSION },
+      "io.modelcontextprotocol/serverInfo": { name: "relembra", version: CLI_VERSION },
     });
     expect(typeof result.instructions).toBe("string");
     expect(Number.isInteger(result.ttlMs) && result.ttlMs >= 0).toBe(true);
