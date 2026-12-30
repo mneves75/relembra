@@ -5,6 +5,14 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0-beta.23] - 2026-12-30
+
+- Add `relembra/blood` for Node and Bun hosts that choose Blood 0.5.0 explicitly.
+  One native process owns SQLite or libpq transactions while the host supplies
+  `createRelembra` policies and callbacks. Existing imports and schemas stay valid.
+- Add the instructions, setup and memory audit commands. Harden handoff validation
+  and support read-only SQLite observations with an up-to-date schema.
+
 - Say in each MCP and pi-durable tool description what the tool returns, which scopes it can
   change, how `find` differs from `brief`, that each branch keeps its own handoff checkpoint, and
   that a stale handoff revision is refused. `retract` and `supersede` say that a session outside a

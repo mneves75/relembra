@@ -1,5 +1,11 @@
 # Incident runbook
 
+For a host using `relembra/blood`, record the exact executable digest and the
+package version separately. Keep connection URLs and process environments out of
+incident logs. On `commit-unknown`, reconcile the original operation ID before a
+retry. Close every handle before replacing the executable. Revert to the last
+verified pair only if it supports the current schema. Never downgrade the database.
+
 For the maintainer. relembra has no servers and holds no user data: what an attacker can reach is
 the repository, the npm package, the GitHub releases and the Pages site. Each step below is done
 from a device you trust, not the one you suspect.

@@ -8,6 +8,12 @@ A curated, scoped, bounded, durable, erasable and measured memory that any agent
 in. It ships as one TypeScript package with subpath exports, plus a single-file CLI. The host owns
 identity, storage and runtime; the core owns the rules.
 
+The optional [Blood adapter](specs/runtime-contract/spec.md) implements the same
+`Store` port over a pair of local pipes. One child owns one native database handle.
+The JavaScript host supplies policy, callbacks and ranking choices. The child owns SQL,
+read snapshots, writer serialization, term postings and physical SQLite maintenance.
+The standalone Blood CLI and MCP server use those databases without JavaScript.
+
 ## Requirements carried over from the source projects (ideas only, no copied code)
 
 | From | Kept | Left out |

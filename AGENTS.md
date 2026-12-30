@@ -26,6 +26,10 @@ TypeScript memory core for AI agents. Design: `docs/ARCHITECTURE.md`. Vocabulary
 
 ## Checks
 
+For the optional `relembra/blood` adapter, run the [native compatibility checks](docs/RELEASE.md#native-compatibility)
+against the exact sibling executable. Keep the TypeScript CLI SQLite-only. A passing
+JavaScript suite alone cannot validate the native adapter.
+
 A fresh checkout starts with `scripts/init.sh`: it confirms the tools and versions below, runs
 `bun install --frozen-lockfile` (which enables the pre-push hook) and `bun run build:cli`;
 `scripts/init.sh --check` only reports.

@@ -25,7 +25,7 @@ and storage (an adapter). relembra enforces the rules:
 - **Measured.** An evaluation harness with leak, scope, retrieval and wake-coverage gates, plus
   controls that must fail. Results: [docs/eval/](docs/eval/).
 
-Source version: 1.0.0-beta.22, a beta ([changelog](CHANGELOG.md),
+Source version: 1.0.0-beta.23, a beta ([changelog](CHANGELOG.md),
 [releases](https://github.com/mneves75/relembra/releases)). Release procedure:
 [docs/RELEASE.md](docs/RELEASE.md).
 Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -62,11 +62,44 @@ Entry points:
 | `relembra` | `createRelembra`, `advanceFence`, `exportJsonl`, `exportJsonlPage`, `importJsonl`, `importOptmem`, `integrationOpId`, `identityEgress`, `sliceUtf8`, `encodeEventCursor`, `decodeEventCursor`, `MCP_TOOL_MANIFEST`, `listMcpTools`, the error types and the domain types |
 | `relembra/git` | `resolveGitScope(env, cwd)` derives the project scope without environment scope overrides |
 | `relembra/sqlite` | `openSqliteStore`, the SQLite adapter (`node:sqlite`, including `dataVersion` and `backup`) |
+| `relembra/blood` | `openBloodStore`, a local process that owns native SQLite or PostgreSQL transactions |
 | `relembra/postgres` | `openPostgresStore`, the Postgres adapter over a SQL client the host passes |
 | `relembra/pi-durable` | `createMemoryExtension`, memory tools for a pi-durable Harness |
 | `relembra/testing` | an in-memory store and the conformance suite a store adapter must pass |
 
 Export, import and OptMem import: [docs/FORMAT.md](docs/FORMAT.md).
+
+### Native storage in a Node or Bun application
+
+Install [Relembra Blood 0.5.0](https://github.com/mneves75/relembra-blood/releases/tag/v0.5.0)
+separately. Check its release checksum and use its absolute path. The package never
+downloads or selects an executable on your behalf.
+
+```ts
+import { createRelembra } from "relembra";
+import { openBloodStore } from "relembra/blood";
+
+// The launcher supplies both paths and the policy from trusted configuration.
+const store = await openBloodStore({ executable, backend: "sqlite", home });
+try {
+  const memory = createRelembra({ store, policy });
+  await memory.note(context, { scope: "project-a", text: "Tests need TZ=UTC.", provenance });
+} finally {
+  await store.close();
+}
+```
+
+`home` is an absolute directory containing `relembra.db`. With `readOnly: true`,
+opening a missing, outdated or unsafe database fails without creating or upgrading it.
+For PostgreSQL pass `{ executable, backend: "postgres", url, schema }` instead.
+The child opens its own libpq connection. Applications that supply a SQL client
+or use a pool directly should keep using `relembra/postgres`.
+
+Each handle serializes work. Inside a transaction use its `tx` argument for every
+operation. Returning commits, throwing rolls back. A lost commit reply raises
+`BloodStoreError` with code `commit-unknown`. Reconcile using the original operation ID.
+The [binding contract](docs/specs/runtime-contract/spec.md) explains the separation
+of responsibilities, failure modes and compatibility checks.
 
 ### Postgres
 
@@ -160,8 +193,8 @@ scope rules do not apply to them. In the example both hosts hold the same creden
 `private-a` is hidden from host B's relembra calls, not from whoever runs host B. To keep a scope
 from a machine, do not give that machine the credentials.
 
-The CLI stays SQLite-only: no flag, environment variable or configuration points it at Postgres.
-A Postgres configuration for the CLI would be a change of its own.
+The TypeScript CLI stays SQLite-only. The separately distributed Blood CLI can use
+PostgreSQL when a trusted launcher selects it. A URL alone leaves SQLite selected.
 
 ### pi-durable
 
@@ -253,7 +286,7 @@ has a checksum and no attestation.
 
 Before replacing an installed executable, retain a backup and its hash. Verify installed bytes
 against the release checksum and export metadata from a disposable store
-(`relembra: "1.0.0-beta.22"`); `relembra --version` prints the version the binary was built as. The [release procedure](docs/RELEASE.md) covers isolated checks and
+(`relembra: "1.0.0-beta.23"`). `relembra --version` prints the version the binary was built as. The [release procedure](docs/RELEASE.md) covers isolated checks and
 rollback without opening a live memory store. After verification, `relembra init` prints the
 session hook and `relembra mcp-config` prints MCP client config JSON; `relembra doctor` inspects
 runtime, fenced git discovery, scope resolution, MCP defaults and read-only SQLite diagnostics.
