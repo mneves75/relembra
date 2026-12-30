@@ -53,10 +53,10 @@
     },
     {
       "id": "web",
-      "command": "bun run build:site",
-      "expected": "Mobile and desktop browser checks pass on the generated site",
-      "status": "pending",
-      "evidence": null
+      "command": "bun run build:site && bun test ./test/site.test.ts --timeout 30000",
+      "expected": "The page states the package version and stays usable on desktop and mobile",
+      "status": "passed",
+      "evidence": "Caught a stale beta.22 link, regenerated for beta.23 with Bun 1.4.5. 35 site checks and 8 assembly checks passed. Chrome layout shifts were zero on four cold loads. See docs/site-performance.md."
     },
     {
       "id": "review",
@@ -64,6 +64,13 @@
       "expected": "Clean candidate and separate standards and spec reviews",
       "status": "pending",
       "evidence": null
+    },
+    {
+      "id": "connection",
+      "command": "bun test ./test/blood-session.test.ts",
+      "expected": "A lost commit reply stays uncertain through close",
+      "status": "passed",
+      "evidence": "The negative control originally returned disconnected. The healthy and lost-reply checks now pass."
     }
   ]
 }

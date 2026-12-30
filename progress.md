@@ -1,8 +1,4 @@
-# Release progress
-
-- The branch starts at the synchronized upstream main.
-- Verified the baseline failure on the prior release, implemented the explicit
-  native Store binding and published the integration contract in this tree.
-- Type checking, lint and CLI documentation checks passed.
-- Next verify the integrated executables, durable stores and package consumers.
-  Release approval depends on independent review of the final revisions.
+- Reproduced a lost COMMIT reply, a reset SQLite data version and stale page
+  versions. The adapter now preserves uncertainty and frames input on LF only.
+- Applied the five mobile review passes in order. Verified the regenerated page
+  and documented the browser measurements and device limits.

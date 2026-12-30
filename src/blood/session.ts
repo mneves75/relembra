@@ -50,7 +50,7 @@ export async function start(options: BloodStoreOptions) {
     windowsHide: true,
   });
   const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
-  let received = "";
+  const received: string[] = [];
   let failed = false;
   let pending: PromiseWithResolvers<string> | undefined;
   function stop() {
@@ -68,13 +68,17 @@ export async function start(options: BloodStoreOptions) {
   // Only LF delimits frames. Node's readline also splits on U+2028 and
   // U+2029, both valid characters in a stored JSON string.
   child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-    received += chunk;
-    const newline = received.indexOf("\n");
-    if (newline < 0) return;
-    if (!pending || newline !== received.length - 1) return stop();
-    pending.resolve(received.slice(0, newline));
+    if (!pending) return stop();
+    const newline = chunk.indexOf("\n");
+    if (newline < 0) {
+      received.push(chunk);
+      return;
+    }
+    if (newline !== chunk.length - 1) return stop();
+    received.push(chunk.slice(0, newline));
+    pending.resolve(received.join(""));
     pending = undefined;
-    received = "";
+    received.length = 0;
   });
 
   async function exchange<T>(op: string, args: object = {}): Promise<T> {
