@@ -21,7 +21,15 @@ const FORBIDDEN = [
   // The CLI ships as a native binary and no export points at it: its compiled sources stay out.
   /^dist\/cli\//,
 ];
-const REQUIRED_EXPORTS = [".", "./pi-durable", "./postgres", "./sqlite", "./testing"];
+const REQUIRED_EXPORTS = [
+  ".",
+  "./blood",
+  "./git",
+  "./pi-durable",
+  "./postgres",
+  "./sqlite",
+  "./testing",
+];
 const ALLOWED = [/^dist\//, /^package\.json$/, /^README\.md$/, /^LICENSE$/, /^docs\/FORMAT\.md$/];
 
 const repo = fileURLToPath(new URL("..", import.meta.url));

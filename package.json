@@ -1,6 +1,6 @@
 {
   "name": "relembra",
-  "version": "1.0.0-beta.22",
+  "version": "1.0.0-beta.23",
   "description": "A curated, scoped, bounded, durable, erasable and measured memory for AI agents.",
   "license": "MIT",
   "author": "mneves75",
@@ -35,6 +35,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./blood": {
+      "types": "./dist/blood/index.d.ts",
+      "import": "./dist/blood/index.js"
     },
     "./postgres": {
       "types": "./dist/postgres/index.d.ts",

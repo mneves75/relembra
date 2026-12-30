@@ -20,6 +20,7 @@
     "allowImportingTsExtensions": true,
     "paths": {
       "relembra": ["./src/index.ts"],
+      "relembra/blood": ["./src/blood/index.ts"],
       "relembra/postgres": ["./src/postgres/index.ts"],
       "relembra/sqlite": ["./src/sqlite/index.ts"],
       "relembra/pi-durable": ["./src/pi-durable/index.ts"],

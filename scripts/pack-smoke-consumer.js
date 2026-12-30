@@ -11,6 +11,7 @@ import {
   ScopeDeniedError,
   sliceUtf8,
 } from "relembra";
+import { openBloodStore } from "relembra/blood";
 import { createMemoryExtension } from "relembra/pi-durable";
 import { openPostgresStore } from "relembra/postgres";
 import { openSqliteStore } from "relembra/sqlite";
@@ -61,6 +62,44 @@ try {
   const v = await reopened.dataVersion();
   assert.equal(typeof v, "number");
   await reopened.close();
+
+  const executable = process.env.RELEMBRA_BLOOD_TEST_BINARY;
+  if (executable) {
+    const options = { executable, backend: "sqlite", home: join(dir, "home") };
+    const native = await openBloodStore(options);
+    const snapshot = join(dir, "native.db");
+    try {
+      const api = createRelembra({ store: native, policy });
+      assert.equal((await api.find({}, { scope: SCOPE, query: "packed" }))[0].memory.id, build.id);
+      const note = {
+        scope: SCOPE,
+        text: "A commit from native storage.",
+        provenance,
+        opId: "packed",
+      };
+      const saved = await api.note({}, note);
+      assert.equal((await api.note({}, note)).id, saved.id);
+      const reader = await openBloodStore({ ...options, readOnly: true });
+      try {
+        assert.equal((await reader.getMemory(saved.id)).revision.text, note.text);
+        await assert.rejects(reader.transaction((tx) => tx.putMemory(saved)));
+      } finally {
+        await reader.close();
+      }
+      await native.backup(snapshot);
+      await assert.rejects(native.backup(snapshot), { code: "EEXIST" });
+    } finally {
+      await native.close();
+    }
+    const copy = openSqliteStore({ path: snapshot });
+    try {
+      const items = await copy.recall({ scopes: [SCOPE], limit: 3 });
+      assert.equal(items[0].revision.text, "A commit from native storage.");
+      assert.equal(items.length, 3);
+    } finally {
+      await copy.close();
+    }
+  }
 
   const backed = openSqliteStore({ path: backedPath });
   try {
