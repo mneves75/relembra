@@ -1,6 +1,6 @@
 import { describe } from "bun:test";
 import { SQL } from "bun";
-import type { Event } from "relembra";
+import type { Event, Store } from "relembra";
 import { openPostgresStore, type PostgresStoreOptions, type SqlClient } from "relembra/postgres";
 import type { ConformanceTarget } from "relembra/testing";
 
@@ -82,19 +82,35 @@ export async function tableText(sql: SQL, schema: string): Promise<string> {
 }
 
 /** Opens each conformance case on its own schema, dropped when the case ends. */
-export function postgresTarget(options: Partial<PostgresStoreOptions> = {}): ConformanceTarget {
+export function postgresTarget(
+  options: Partial<PostgresStoreOptions> = {},
+  connect?: (schema: string) => Promise<Store & { close(): Promise<void> }>,
+): ConformanceTarget {
   return {
     durable: true,
     async open() {
       const schema = freshSchema();
       const admin = pool(2);
-      const pools: SQL[] = [];
+      const handles: { close(): Promise<unknown> }[] = [];
       const openStore = async () => {
+        if (connect) {
+          const handle = await connect(schema);
+          handles.push(handle);
+          return handle;
+        }
         const sql = pool();
-        pools.push(sql);
+        handles.push(sql);
         return openPostgresStore({ client: bunClient(sql), schema, ...options });
       };
-      const store = await openStore();
+      const store = await openStore().catch(async (error) => {
+        await Promise.allSettled(handles.map((handle) => handle.close()));
+        try {
+          await dropSchema(admin, schema);
+        } finally {
+          await admin.close();
+        }
+        throw error;
+      });
       return {
         store,
         reopen: openStore,
@@ -109,7 +125,7 @@ export function postgresTarget(options: Partial<PostgresStoreOptions> = {}): Con
         },
         async close() {
           try {
-            for (const sql of pools) await sql.close();
+            for (const handle of handles) await handle.close();
             await dropSchema(admin, schema);
           } finally {
             await admin.close();

@@ -2,7 +2,7 @@ import { afterAll, describe, expect } from "bun:test";
 import { existsSync } from "node:fs";
 import { COMMANDS } from "../../src/cli/commands.js";
 import { RELEMBRA_VERSION } from "../../src/version.js";
-import { cliTest, refused, run, runStdinOpen, sandbox } from "./support.js";
+import { CLI_VERSION, cliTest, refused, run, runStdinOpen, sandbox } from "./support.js";
 
 // No `relembra init`: help and --version must work, and create nothing, without a store.
 const box = sandbox();
@@ -85,14 +85,14 @@ describe("help and --version", () => {
   });
 
   cliTest("--version prints the version, alone or with --json", () => {
-    expect(printed(["--version"])).toBe(`relembra ${RELEMBRA_VERSION}\n`);
+    expect(printed(["--version"])).toBe(`relembra ${CLI_VERSION}\n`);
     for (const args of [
       ["--version", "--json"],
       ["--json", "--version"],
     ]) {
       const result = run(box, args);
       expect({ args, status: result.status }).toEqual({ args, status: 0 });
-      expect(result.json).toEqual({ ok: true, data: { version: RELEMBRA_VERSION } });
+      expect(result.json).toEqual({ ok: true, data: { version: CLI_VERSION } });
     }
   });
 

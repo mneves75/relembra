@@ -603,6 +603,7 @@
   const drawers = $("[data-drawers]");
   const findInput = $("[data-find]");
   const findOut = $("[data-find-out]");
+  const graphemes = new Intl.Segmenter();
   let who = "a";
 
   async function renderDrawers(g) {
@@ -636,7 +637,8 @@
         return drawer;
       }),
     );
-    const shown = query.length > 40 ? `${query.slice(0, 40)}…` : query;
+    const characters = Array.from(graphemes.segment(query), (part) => part.segment);
+    const shown = characters.length > 40 ? `${characters.slice(0, 40).join("")}…` : query;
     findOut.textContent = query ? t().found(results.length, shown) : t().typeToSearch;
   }
 

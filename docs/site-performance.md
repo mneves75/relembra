@@ -34,6 +34,27 @@ move to make room for the answer. The instrument, save button, drawers, search, 
 slice, copy and language controls produced no shift entries. The playback check separately
 started the actual film and verified English cues at both sizes. It did not play the entire film.
 
+## Mobile checks
+
+A separate run after the mobile changes used the same network settings and one visit per
+language at each of 390 × 844 and 1440 × 900. Chrome recorded no layout shifts in any of
+the four visits, including the current FAQ interactions. These checks cover the single
+landing page and its demos. They do not replace the historical timing medians above.
+
+* In both languages, compare the save button’s top edge while switching from the valid example
+  to the password, invisible character and valid examples again. Its position varied by up to
+  51 px at 320 px and 53 px at 640 px. Reserving lines for the input, verdict and preview
+  reduced both ranges to zero in Chrome.
+* At 320, 390 and 1440 px, repeat with the root font at 200%. Check that Install stays visible,
+  the search field fits its column and the wake text stays readable. Try a blank note, a 280-byte
+  note and a longer one. Only the 280-byte sample should enable saving. Search for 39 ASCII
+  characters followed by an emoji and more text. The preview should show the whole emoji before
+  the ellipsis.
+* With touch emulation, check that the language and agent controls measure at least 44 × 44 CSS
+  pixels. With reduced motion, press a button and change the byte count. The button should dim
+  without moving and the ruler should update immediately. Emulation does not verify the software
+  keyboard or Safari’s focus zoom on a physical phone.
+
 ## Repeat
 
 Use Chrome, Node and Playwright Core 1.66 with the dependency available via Node resolution

@@ -1,7 +1,8 @@
 // A consumer of the packed relembra tarball. scripts/pack-smoke.ts copies it into a fresh
 // directory outside the repository, next to node_modules/relembra, and runs it there.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -11,6 +12,7 @@ import {
   ScopeDeniedError,
   sliceUtf8,
 } from "relembra";
+import { openBloodStore } from "relembra/blood";
 import { createMemoryExtension } from "relembra/pi-durable";
 import { openPostgresStore } from "relembra/postgres";
 import { openSqliteStore } from "relembra/sqlite";
@@ -61,6 +63,59 @@ try {
   const v = await reopened.dataVersion();
   assert.equal(typeof v, "number");
   await reopened.close();
+
+  const executable = process.env.RELEMBRA_BLOOD_TEST_BINARY;
+  if (executable !== undefined) {
+    const digest = () => createHash("sha256").update(readFileSync(executable)).digest("hex");
+    const before = digest();
+    const options = { executable, backend: "sqlite", home: join(dir, "home") };
+    const native = await openBloodStore(options);
+    const snapshot = join(dir, "native.db");
+    try {
+      const api = createRelembra({ store: native, policy });
+      assert.equal((await api.find({}, { scope: SCOPE, query: "packed" }))[0].memory.id, build.id);
+      const note = {
+        scope: SCOPE,
+        text: "A commit from native storage.",
+        provenance,
+        opId: "packed",
+      };
+      const saved = await api.note({}, note);
+      assert.equal((await api.note({}, note)).id, saved.id);
+      const reader = await openBloodStore({ ...options, readOnly: true });
+      try {
+        assert.equal((await reader.getMemory(saved.id)).revision.text, note.text);
+        await assert.rejects(
+          reader.transaction((tx) => tx.putMemory(saved)),
+          { code: "read-only" },
+        );
+      } finally {
+        await reader.close();
+      }
+      await native.backup(snapshot);
+      if (process.platform !== "win32") assert.equal(statSync(snapshot).mode & 0o777, 0o600);
+      await assert.rejects(native.backup(snapshot), { code: "EEXIST" });
+      // Raw Store rows can hold Unicode separators even though the public
+      // note guard accepts only one line. They are data inside a JSON frame.
+      const text = "first\u2028second\u2029third";
+      await native.transaction((tx) =>
+        tx.putMemory({ ...saved, revision: { ...saved.revision, text } }),
+      );
+      assert.equal((await native.getMemory(saved.id)).revision.text, text);
+    } finally {
+      await native.close();
+    }
+    const copy = openSqliteStore({ path: snapshot });
+    try {
+      const items = await copy.recall({ scopes: [SCOPE], limit: 3 });
+      assert.equal(items[0].revision.text, "A commit from native storage.");
+      assert.equal(items.length, 3);
+    } finally {
+      await copy.close();
+    }
+    assert.equal(digest(), before);
+    console.log(`Blood SQLite passed on ${runtime} (read-only, backup, Unicode), sha256 ${before}`);
+  }
 
   const backed = openSqliteStore({ path: backedPath });
   try {

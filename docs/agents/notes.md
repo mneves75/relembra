@@ -5,6 +5,12 @@ Dated entries, newest first. Keep out secrets, local paths, private names and se
 the repository is public. Code and procedure live in their own files; this file holds only what
 those files cannot say: the mistake, the dead end, the thing that turned out to matter.
 
+## 2026-12-30: cross-runtime acceptance
+
+The reference checkout can advance without changing the package version. Rebuild
+the reference from its commit. Use separate executable paths, native version
+expectations and independent raw database observers for both durable stores.
+
 ## 2026-12-19: scratch buffer reallocation during indexed assignment
 
 - JavaScript evaluates the target object (`scratchCounts`) before the computed index expression.

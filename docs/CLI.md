@@ -1,5 +1,10 @@
 # relembra CLI
 
+This reference describes the TypeScript executable. For native PostgreSQL, bot
+handoffs without Git and the optional storage binding, see the
+[Blood distribution](https://github.com/mneves75/relembra-blood). An application
+using the [Blood adapter](specs/runtime-contract/spec.md) selects its own executable.
+
 The contract for the `relembra` command. `test/cli/contract.test.ts` checks this file against the
 implementation's command table (`src/cli/commands.ts`) and error table (`src/workspace/errors.ts`) in
 both directions: every command, flag, error code and environment variable here exists there, and

@@ -1,0 +1,83 @@
+{
+  "candidate": "1.0.0-beta.23",
+  "baseline": "3bee39b",
+  "checks": [
+    {
+      "id": "sync",
+      "command": "git fetch --all --prune --tags && git rev-list --left-right --count origin/main...HEAD",
+      "expected": "No missing upstream commits",
+      "status": "passed",
+      "evidence": "0 behind 3bee39b"
+    },
+    {
+      "id": "baseline",
+      "command": "relembra --store-stdio",
+      "expected": "Old binary refuses the new protocol",
+      "status": "passed",
+      "evidence": "Blood 0.4.0 returned unknown-command"
+    },
+    {
+      "id": "types",
+      "command": "bun run typecheck",
+      "expected": "No type errors",
+      "status": "passed",
+      "evidence": "Exit 0"
+    },
+    {
+      "id": "lint",
+      "command": "bun run lint",
+      "expected": "No findings",
+      "status": "passed",
+      "evidence": "265 files"
+    },
+    {
+      "id": "docs",
+      "command": "bun test ./test/cli/contract.test.ts",
+      "expected": "CLI and documentation agree",
+      "status": "passed",
+      "evidence": "8 passed, 0 failed"
+    },
+    {
+      "id": "store",
+      "command": "scripts/with-postgres.sh bun test ./test/blood.test.ts",
+      "expected": "With RELEMBRA_BLOOD_TEST_BINARY, both durable suites pass",
+      "status": "passed",
+      "evidence": "69 SQLite cases plus 68 PostgreSQL cases on the same native 0.5.0 binary, in separate groups. The PostgreSQL run used the pinned 17.11 image."
+    },
+    {
+      "id": "gate",
+      "command": "RELEMBRA_BLOOD_TEST_BINARY=\"$BLOOD_BIN\" scripts/check-release.sh",
+      "expected": "Identical committed inputs, verified artifacts, full suite, eval and strict latency",
+      "status": "passed",
+      "evidence": "All 13 steps passed on 9d199e99abf598b5e1e5730f9c0bdcb87ad4554b. Bun 265 + 1955 passed and 25 Windows skips, Node 140 passed, raw warm find p95 Bun 2.674166000000014 ms, Node 5.092624999999998 ms. See docs/eval/release-1.0.0-beta.23.md for the earlier failed run."
+    },
+    {
+      "id": "web",
+      "command": "bun run build:site && bun test ./test/site.test.ts --timeout 30000",
+      "expected": "The page states the package version and stays usable on desktop and mobile",
+      "status": "passed",
+      "evidence": "Caught a stale beta.22 link, regenerated for beta.23 with Bun 1.4.5. 35 site checks and 8 assembly checks passed. Chrome layout shifts were zero on four cold loads. See docs/site-performance.md."
+    },
+    {
+      "id": "review",
+      "command": "git diff --check origin/main...HEAD && gitleaks git --redact=100",
+      "expected": "Clean candidate and separate standards and spec reviews",
+      "status": "passed",
+      "evidence": "Independent reviews identified eight fixes. A separate verification confirmed the fixes and requested explicit proof of native execution. The retained tarball now prints the verified digest inside both successful Blood branches. Both consumers reject 0.4.0."
+    },
+    {
+      "id": "connection",
+      "command": "bun test ./test/blood-session.test.ts",
+      "expected": "A lost commit reply stays uncertain through close",
+      "status": "passed",
+      "evidence": "The negative control originally returned disconnected. The healthy and lost-reply checks now pass."
+    },
+    {
+      "id": "package",
+      "command": "node scripts/pack-smoke.ts --tarball \"$TARBALL\" && bun scripts/pack-smoke.ts --tarball \"$TARBALL\"",
+      "expected": "Both installed consumers verify the host, native SQLite read-only, private backup, reopen and Unicode",
+      "status": "passed",
+      "evidence": "Node 26.15.0 and Bun 1.4.4 verified tarball 46a6815b4e066796bd1c0789a3dcae04e1dd011cc6415f390b74cac0f82e2952 with Blood 5ea6097a35fa0f5f47da2b9d564dc147c2cb35bab6b115e8fe113284fa98e1cc. Both rejected the 0.4.0 control."
+    }
+  ]
+}

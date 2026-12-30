@@ -2,7 +2,16 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { ENV_VARS, usageText } from "../../src/cli/commands.js";
-import { BINARY, cliTest, ok, ROOT, refused, type Sandbox, sandbox } from "./support.js";
+import {
+  BINARY,
+  BLOOD_TARGET,
+  cliTest,
+  ok,
+  ROOT,
+  refused,
+  type Sandbox,
+  sandbox,
+} from "./support.js";
 
 /**
  * Ticket 14, box 3: the shipped CLI stays SQLite-only. No flag, environment variable or
@@ -78,13 +87,15 @@ describe("the CLI has no Postgres path", () => {
     }
   });
 
-  cliTest("the binary carries the SQLite store and not the Postgres store", () => {
+  cliTest("the binary carries exactly its declared storage backends", () => {
     const binary = readFileSync(BINARY);
     // Positive controls: literals from the CLI and from the SQLite store are in the binary.
     expect(binary.includes("no store at")).toBe(true);
     expect(binary.includes("this SQLite cannot turn on secure_delete")).toBe(true);
-    // Literals only the Postgres store holds (src/postgres) are not.
-    expect(binary.includes("store_lock")).toBe(false);
+    // The separately selected native binary includes the libpq store. The
+    // TypeScript CLI must never include either the driver or the store lock.
+    expect(binary.includes("store_lock")).toBe(BLOOD_TARGET);
+    expect(binary.includes("RELEMBRA_BACKEND")).toBe(BLOOD_TARGET);
     expect(binary.includes("the store lost the connection during COMMIT")).toBe(false);
   });
 });
