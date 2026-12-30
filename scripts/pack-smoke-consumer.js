@@ -1,7 +1,7 @@
 // A consumer of the packed relembra tarball. scripts/pack-smoke.ts copies it into a fresh
 // directory outside the repository, next to node_modules/relembra, and runs it there.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -90,6 +90,7 @@ try {
         await reader.close();
       }
       await native.backup(snapshot);
+      if (process.platform !== "win32") assert.equal(statSync(snapshot).mode & 0o777, 0o600);
       await assert.rejects(native.backup(snapshot), { code: "EEXIST" });
       // Raw Store rows can hold Unicode separators even though the public
       // note guard accepts only one line. They are data inside a JSON frame.
