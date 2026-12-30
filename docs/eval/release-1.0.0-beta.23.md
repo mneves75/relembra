@@ -1,11 +1,13 @@
-# Local acceptance for 1.0.0-beta.23
+# Release evidence for 1.0.0-beta.23
 
 The candidate `9d199e99abf598b5e1e5730f9c0bdcb87ad4554b` passed on 2026-12-30 UTC.
 Its release input digest is `eebd3cc200cb22f57c907a624c2b3100421cb76624026eff196c6729a756ccd6`.
-The evidence-only commit and a squash may change the commit ID. Deployment
-must recheck the digest, the complete input file list and the artifact bytes.
-The annotated tag `v1.0.0-beta.23` must resolve to the accepted main commit.
-Local checks do not establish publication, remote attestations or npm approval.
+The evidence commit `608d2b81d3704a32b6c8685ebd82454f2f3f377f` and the merge of
+[PR 78](https://github.com/mneves75/relembra/pull/78) preserved the complete input
+list and digest. The annotated tag `v1.0.0-beta.23` resolves to main commit
+`758d621cccbfee83b2ff2a4090b62abece21a46f`, tree `3cd7116de206d3472eb4a64ff66bbebed0b07826`.
+The security verdict was WAIVED under four existing exceptions (SEC-20,
+SEC-18, C9.3-K2 and RLM-02-R). No exception was added or extended.
 
 ## Commands and results
 
@@ -61,3 +63,51 @@ and emitted no native success line.
 | `gate/package/relembra-1.0.0-beta.23.tgz` | `46a6815b4e066796bd1c0789a3dcae04e1dd011cc6415f390b74cac0f82e2952` |
 | `bin/relembra` for macOS arm64 | `1fa264aae9a1efe36eee332ce9a6234e4dc00f4daf1c41a38047dd9024ab4e22` |
 | Blood 0.5.0 for macOS arm64 | `5ea6097a35fa0f5f47da2b9d564dc147c2cb35bab6b115e8fe113284fa98e1cc` |
+
+## Publication and read-back
+
+The [main push](https://github.com/mneves75/relembra/actions/runs/52662652658)
+passed all 28 required jobs. The informational latest pi-durable job was
+skipped. The macOS arm64, Linux x64/arm64 and Windows x64/arm64 builds each
+reported Bun `1.4.4-canary.1+da867c60b`. The hosted macOS executable matched
+the locally accepted executable byte for byte. Homologation verified the
+four Linux and Windows attestations against the workflow and commit.
+
+Both `scripts/deploy.sh hmo --run 52662652658 --release-check .scratch/release/release-20261229-230521-IGWizd`
+and `scripts/deploy.sh prd` exited 0. The draft and the
+[public prerelease](https://github.com/mneves75/relembra/releases/tag/v1.0.0-beta.23)
+published at 2026-12-30T02:32:53Z were downloaded and compared with this manifest.
+
+| Published file | SHA-256 |
+| --- | --- |
+| `relembra-darwin-arm64` | `1fa264aae9a1efe36eee332ce9a6234e4dc00f4daf1c41a38047dd9024ab4e22` |
+| `relembra-linux-x64` | `a6b6db9172a47ca4f187a9152f914636b7168c9e42c622579ace1e8de48619be` |
+| `relembra-linux-arm64` | `4cec1fcf0ac87cc76a550e4921f388a57843c8f516d50143123b91a052e363fb` |
+| `relembra-windows-x64.exe` | `6f9d06165c4cb94154948aac35c06a6a8298fdefae173d2d1c95bcbf6bac9568` |
+| `relembra-windows-arm64.exe` | `bfaa560c6bd00a16fd062ffc28b4eaaecc9587bd0422e2f028824fa3f27531d9` |
+| `relembra-1.0.0-beta.23.tgz` | `46a6815b4e066796bd1c0789a3dcae04e1dd011cc6415f390b74cac0f82e2952` |
+
+The [npm staging workflow](https://github.com/mneves75/relembra/actions/runs/52663697440)
+staged the archive for the `beta` channel. The reported SHA-1
+`ffcd4c611fa0f9bb3777a398dd59421d4df45075` matched the tested archive.
+At verification time registry approval was outstanding and `beta` still
+resolved to 1.0.0-beta.22. See [the owner approval steps](../RELEASE.md#publication).
+
+The [Pages deployment](https://github.com/mneves75/relembra/actions/runs/52663761301)
+served the full version. Chrome at 320, 390 and 1440 CSS pixels refused
+284-byte input, saved a valid line and detected the duplicate. No horizontal
+overflow or console errors occurred during these interactions.
+
+## Installed macOS CLI
+
+The installer copied the published macOS binary to an isolated destination.
+Its SHA-256 matched the table and its code signature verified. Version and
+export metadata both identified 1.0.0-beta.23. Init, help, note, find, wake,
+export and check each exited 0 on disposable data. A blank line and an
+oversized line each exited 1 (`guard`). An unknown flag exited 2 (`usage`).
+
+`bun bench/cli.ts --binary <installed-path> --size 20000 --seed 20261031 --runs 50`
+completed on the same Mac. The recorded p95 in milliseconds was 12.35 for
+help, 22.43 for wake, 24.40 for hook, 26.29 for Git wake, 24.59 for Git hook
+and 14.89 for find. The separate in-process library comparison measured
+0.92 ms over 500 runs.
