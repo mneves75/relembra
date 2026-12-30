@@ -76,7 +76,9 @@ recorded measurements.
 
 ## Native compatibility
 
-When shipping the Blood adapter, build both checkouts first. Record the two commits
+When shipping the Blood adapter, run `scripts/init.sh` in both checkouts first.
+Keep the Blood binary and its adjacent `.sha256` together for the installer test.
+Record the two commits
 and the candidate binary digest. From the TypeScript checkout run the following
 with `BLOOD_BIN` set to the absolute executable and `TARBALL` to the retained package.
 
@@ -94,6 +96,9 @@ markers. The regular suite still requires the TypeScript version and a SQLite-on
 binary. Both compare the CLI footer to this release's reference. Run the standalone
 native PostgreSQL integration suite from the Blood repository as well. A failure
 to start the child, including a missing client library, must fail the native check.
+For each packaged consumer require the line `Blood SQLite passed` and the exact
+binary SHA-256. An ordinary smoke run without this line only verifies the
+standalone npm package. A previous executable without the protocol must fail.
 
 ## Candidate and asset binding
 

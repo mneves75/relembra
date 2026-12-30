@@ -1,7 +1,8 @@
 // A consumer of the packed relembra tarball. scripts/pack-smoke.ts copies it into a fresh
 // directory outside the repository, next to node_modules/relembra, and runs it there.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -64,7 +65,9 @@ try {
   await reopened.close();
 
   const executable = process.env.RELEMBRA_BLOOD_TEST_BINARY;
-  if (executable) {
+  if (executable !== undefined) {
+    const digest = () => createHash("sha256").update(readFileSync(executable)).digest("hex");
+    const before = digest();
     const options = { executable, backend: "sqlite", home: join(dir, "home") };
     const native = await openBloodStore(options);
     const snapshot = join(dir, "native.db");
@@ -110,6 +113,8 @@ try {
     } finally {
       await copy.close();
     }
+    assert.equal(digest(), before);
+    console.log(`Blood SQLite passed on ${runtime} (read-only, backup, Unicode), sha256 ${before}`);
   }
 
   const backed = openSqliteStore({ path: backedPath });
