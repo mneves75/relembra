@@ -36,6 +36,8 @@ database lock while waiting for a person. The child uses the PostgreSQL database
 clock for write acceptance. Exposure recording takes the shared side of the same
 lock used by other PostgreSQL clients for redaction.
 
+SQLite handles implement `BloodSqliteStore`. Their `BloodStoreError` codes include
+`wal-scrub`, `schema-too-new`, `snapshot-unavailable`, `read-only` and `EEXIST`.
 SQLite handles also expose `backup`, `dataVersion` and `walScrubPending`. Opening
 with `readOnly: true` refuses unavailable snapshots. No writable retry is automatic.
 On a pending scrub, release stale readers and close the writer before retrying

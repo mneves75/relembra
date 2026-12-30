@@ -91,6 +91,9 @@ try {
 
 `home` is an absolute directory containing `relembra.db`. With `readOnly: true`,
 opening a missing, outdated or unsafe database fails without creating or upgrading it.
+Read-only access needs a usable live snapshot. After the last writer closes, SQLite
+can remove the WAL sidecars. In this case the handle refuses to open with
+`snapshot-unavailable`. It never switches to writable mode on its own.
 For PostgreSQL pass `{ executable, backend: "postgres", url, schema }` instead.
 The child opens its own libpq connection. Applications that supply a SQL client
 or use a pool directly should keep using `relembra/postgres`.

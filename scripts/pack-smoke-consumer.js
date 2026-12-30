@@ -82,12 +82,22 @@ try {
       const reader = await openBloodStore({ ...options, readOnly: true });
       try {
         assert.equal((await reader.getMemory(saved.id)).revision.text, note.text);
-        await assert.rejects(reader.transaction((tx) => tx.putMemory(saved)));
+        await assert.rejects(
+          reader.transaction((tx) => tx.putMemory(saved)),
+          { code: "read-only" },
+        );
       } finally {
         await reader.close();
       }
       await native.backup(snapshot);
       await assert.rejects(native.backup(snapshot), { code: "EEXIST" });
+      // Raw Store rows can hold Unicode separators even though the public
+      // note guard accepts only one line. They are data inside a JSON frame.
+      const text = "first\u2028second\u2029third";
+      await native.transaction((tx) =>
+        tx.putMemory({ ...saved, revision: { ...saved.revision, text } }),
+      );
+      assert.equal((await native.getMemory(saved.id)).revision.text, text);
     } finally {
       await native.close();
     }

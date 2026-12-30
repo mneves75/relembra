@@ -1,8 +1,7 @@
 import { resolve } from "node:path";
 import type { Memory, StoredMemory } from "../model.js";
 import type { Store, StoreTransaction, TermIndexRead } from "../ports.js";
-import type { SqliteStore } from "../sqlite/index.js";
-import { BloodStoreError, type BloodStoreOptions, type Request, start } from "./session.js";
+import { BloodStoreError, type BloodStoreOptions, type StoreCall, start } from "./session.js";
 
 export { BloodStoreError, type BloodStoreOptions };
 
@@ -11,7 +10,14 @@ export interface BloodStore extends Store {
   close(): Promise<void>;
 }
 
-function transactionPort(call: Request, now: number | undefined): StoreTransaction {
+/** SQLite maintenance errors carry BloodStoreError codes, including wal-scrub. */
+export interface BloodSqliteStore extends BloodStore {
+  walScrubPending(): Promise<boolean>;
+  dataVersion(): Promise<number>;
+  backup(destPath: string): Promise<void>;
+}
+
+function transactionPort(call: StoreCall, now: number | undefined): StoreTransaction {
   return {
     ...(now === undefined ? {} : { now: async () => now }),
     append: (event) => call("append", event),
@@ -35,16 +41,16 @@ function transactionPort(call: Request, now: number | undefined): StoreTransacti
 type Mode = "read" | "write" | "exposure";
 
 async function run<T>(
-  request: Request,
+  request: StoreCall,
   mode: Mode,
-  work: (call: Request, now: number | undefined) => Promise<T>,
+  work: (call: StoreCall, now: number | undefined) => Promise<T>,
 ): Promise<T> {
   const now = await request<number | undefined>("begin", { mode });
   // Calls inside a callback may be concurrent. An error aborts the whole sequence,
   // even when the callback catches it or returns before awaiting its last write.
   let active = true;
   let queue = Promise.resolve();
-  const call: Request = <R>(op: string, args?: object) => {
+  const call: StoreCall = <R>(op: string, args?: object) => {
     if (!active) return Promise.reject(new BloodStoreError("transaction-ended"));
     const result = queue.then(() => request<R>(op, args));
     queue = result.then(() => undefined);
@@ -73,7 +79,7 @@ async function run<T>(
  */
 export function openBloodStore(
   options: Extract<BloodStoreOptions, { backend: "sqlite" }>,
-): Promise<SqliteStore>;
+): Promise<BloodSqliteStore>;
 export function openBloodStore(options: BloodStoreOptions): Promise<BloodStore>;
 export async function openBloodStore(options: BloodStoreOptions): Promise<BloodStore> {
   const sqlite = options.backend === "sqlite";
@@ -92,20 +98,13 @@ export async function openBloodStore(options: BloodStoreOptions): Promise<BloodS
   }
   function schedule<T>(
     mode: Mode,
-    work: (call: Request, now: number | undefined) => Promise<T>,
+    work: (call: StoreCall, now: number | undefined) => Promise<T>,
   ): Promise<T> {
     return enqueue(() => run(session.request, mode, work));
   }
-  const read: Request = (op, args) => schedule("read", (call) => call(op, args));
+  const read: StoreCall = (op, args) => schedule("read", (call) => call(op, args));
   const store: BloodStore = {
-    close: () =>
-      (closing ??= last.then(async () => {
-        try {
-          if (writable) await session.request("scrub");
-        } finally {
-          await session.close();
-        }
-      })),
+    close: () => (closing ??= last.then(() => session.close(writable))),
     getMemory: (id) => read("memory", { id }),
     transaction: (work) => schedule("write", (call, now) => work(transactionPort(call, now))),
     recall: (query) => read("recall", query),
@@ -129,7 +128,7 @@ export async function openBloodStore(options: BloodStoreOptions): Promise<BloodS
       }),
   };
   if (!sqlite) return store;
-  const local: SqliteStore = {
+  const local: BloodSqliteStore = {
     ...store,
     walScrubPending: () => enqueue(() => session.request("walScrubPending")),
     dataVersion: () => enqueue(() => session.request("dataVersion")),

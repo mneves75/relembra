@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import { isAbsolute } from "node:path";
-import { createInterface } from "node:readline";
 import { deepFreeze } from "../frozen.js";
 
 /** Only a trusted launcher may choose the executable, database and schema. */
@@ -41,7 +40,7 @@ function environment(options: BloodStoreOptions): NodeJS.ProcessEnv {
   throw new BloodStoreError("invalid-destination");
 }
 
-export type Request = <T>(op: string, args?: object) => Promise<T>;
+export type StoreCall = <T>(op: string, args?: object) => Promise<T>;
 
 // One request at a time. Losing the response to COMMIT does not imply rollback.
 export async function start(options: BloodStoreOptions) {
@@ -51,7 +50,7 @@ export async function start(options: BloodStoreOptions) {
     windowsHide: true,
   });
   const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
-  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  let received = "";
   let failed = false;
   let pending: PromiseWithResolvers<string> | undefined;
   function stop() {
@@ -62,15 +61,20 @@ export async function start(options: BloodStoreOptions) {
   child.on("error", stop);
   child.stdin.on("error", stop);
   child.stdout.on("error", stop);
-  lines.on("error", stop);
-  lines.on("close", () => {
+  child.stdout.on("close", () => {
     if (pending) stop();
     else failed = true;
   });
-  lines.on("line", (line) => {
-    if (pending) pending.resolve(line);
-    else stop();
+  // Only LF delimits frames. Node's readline also splits on U+2028 and
+  // U+2029, both valid characters in a stored JSON string.
+  child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+    received += chunk;
+    const newline = received.indexOf("\n");
+    if (newline < 0) return;
+    if (!pending || newline !== received.length - 1) return stop();
+    pending.resolve(received.slice(0, newline));
     pending = undefined;
+    received = "";
   });
 
   async function exchange<T>(op: string, args: object = {}): Promise<T> {
@@ -79,7 +83,8 @@ export async function start(options: BloodStoreOptions) {
     if (Buffer.byteLength(frame) > 64 * 1024 * 1024) throw new BloodStoreError("frame-too-large");
     const next = Promise.withResolvers<string>();
     pending = next;
-    const deadline = setTimeout(stop, 60_000);
+    // VACUUM INTO owns a private staging directory until it finishes cleanup.
+    const deadline = op === "backup" ? undefined : setTimeout(stop, 60_000);
     try {
       if (frame) child.stdin.write(frame);
       const result = JSON.parse(await next.promise);
@@ -102,9 +107,13 @@ export async function start(options: BloodStoreOptions) {
       clearTimeout(deadline);
     }
   }
-  async function close() {
-    if (!failed) child.stdin.end();
-    await closed;
+  async function close(scrub: boolean) {
+    try {
+      if (scrub && !failed) await exchange("scrub");
+    } finally {
+      if (!failed) child.stdin.end();
+      await closed;
+    }
   }
 
   try {
