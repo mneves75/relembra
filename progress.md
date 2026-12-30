@@ -1,6 +1,8 @@
-# Runtime compatibility
+# Release progress
 
-- Updated the checkout to the current remote main before branching.
-- Reproduced the missing storage binding with Blood 0.4.0. The reference is the
-  published Store contract, including rollback, redaction and reopening.
-- Integration checks and release evidence are pending.
+- The branch starts at the synchronized upstream main.
+- Verified the baseline failure on the prior release, implemented the explicit
+  native Store binding and published the integration contract in this tree.
+- Type checking, lint and CLI documentation checks passed.
+- Next verify the integrated executables, durable stores and package consumers.
+  Release approval depends on independent review of the final revisions.

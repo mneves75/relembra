@@ -1,9 +1,69 @@
 {
   "candidate": "1.0.0-beta.23",
   "baseline": "3bee39b",
-  "checks": {
-    "origin": "passed",
-    "nativeStore": "pending",
-    "release": "pending"
-  }
+  "checks": [
+    {
+      "id": "sync",
+      "command": "git fetch --all --prune --tags && git rev-list --left-right --count origin/main...HEAD",
+      "expected": "No missing upstream commits",
+      "status": "passed",
+      "evidence": "0 behind 3bee39b"
+    },
+    {
+      "id": "baseline",
+      "command": "relembra --store-stdio",
+      "expected": "Old binary refuses the new protocol",
+      "status": "passed",
+      "evidence": "Blood 0.4.0 returned unknown-command"
+    },
+    {
+      "id": "types",
+      "command": "bun run typecheck",
+      "expected": "No type errors",
+      "status": "passed",
+      "evidence": "Exit 0"
+    },
+    {
+      "id": "lint",
+      "command": "bun run lint",
+      "expected": "No findings",
+      "status": "passed",
+      "evidence": "265 files"
+    },
+    {
+      "id": "docs",
+      "command": "bun test ./test/cli/contract.test.ts",
+      "expected": "CLI and documentation agree",
+      "status": "passed",
+      "evidence": "8 passed, 0 failed"
+    },
+    {
+      "id": "store",
+      "command": "scripts/with-postgres.sh bun test ./test/blood.test.ts",
+      "expected": "With RELEMBRA_BLOOD_TEST_BINARY, both durable suites pass without skips",
+      "status": "pending",
+      "evidence": null
+    },
+    {
+      "id": "gate",
+      "command": "scripts/check-release.sh",
+      "expected": "Committed inputs, package, binary, benchmark and eval accepted",
+      "status": "pending",
+      "evidence": null
+    },
+    {
+      "id": "web",
+      "command": "bun run build:site",
+      "expected": "Mobile and desktop browser checks pass on the generated site",
+      "status": "pending",
+      "evidence": null
+    },
+    {
+      "id": "review",
+      "command": "git diff --check origin/main...HEAD && gitleaks git --redact=100",
+      "expected": "Clean candidate and separate standards and spec reviews",
+      "status": "pending",
+      "evidence": null
+    }
+  ]
 }
