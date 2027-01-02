@@ -5,6 +5,22 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0-beta.24] - 2027-01-02
+
+### Upgrading from beta.23
+
+- Update the library or replace the CLI as usual. SQLite schema 6, PostgreSQL
+  schema 4 and the Blood store protocol are unchanged. Existing stores need
+  no migration or index rebuild.
+
+### Faster SQLite reads
+
+- Score `find` and `brief` from postings joined directly to document lengths,
+  sequence numbers and IDs. Skip a stem list when every matching document
+  already has the exact spelling. Ranking and tie breaks are unchanged.
+- Check metadata byte lengths for `wake` and `brief` without converting each
+  ID and scope to a BLOB twice.
+
 ## [1.0.0-beta.23] - 2026-12-30
 
 - Add `relembra/blood` for Node and Bun hosts that choose Blood 0.5.0 explicitly.

@@ -352,19 +352,22 @@ test("an upgrade after open prevents stale writes and close checkpoints", async 
   }
 });
 
-test("universal exact matches preserve the scores of other terms sharing their stem", async () => {
+test("exact matches covering a stem preserve other terms sharing it across scopes", async () => {
   const dir = tempDir();
   const store = openSqliteStore({ path: join(dir.path, "store", "terms.db") });
   try {
     const api = createRelembra({ store, policy: () => owner });
+    await api.note(null, { scope: OTHER_SCOPE, text: "unrelated", provenance });
     await forAll("sqlite-universal-exact", 12, async (rng) => {
       const text = rng.bool() ? "agent agents" : "agent deployment";
       await api.note(null, { scope: SCOPE, text, provenance });
-      const live = await store.liveMemories({ scopes: [SCOPE] });
-      for (const query of ["agents agent", "agent agents", "agent"]) {
-        expect(await api.find(null, { query, limit: 100 })).toEqual(
-          rank(query, live).slice(0, 100),
-        );
+      for (const scope of [SCOPE, undefined]) {
+        const live = await store.liveMemories({ scopes: scope ? [scope] : [SCOPE, OTHER_SCOPE] });
+        for (const query of ["agents agent", "agent agents", "agent"]) {
+          expect(
+            await api.find(null, { query, ...(scope === undefined ? {} : { scope }), limit: 100 }),
+          ).toEqual(rank(query, live).slice(0, 100));
+        }
       }
     });
   } finally {
@@ -373,7 +376,7 @@ test("universal exact matches preserve the scores of other terms sharing their s
   }
 });
 
-describe("SQLite term-index scratch buffer growth (C2-TERM-1)", () => {
+describe("SQLite term-index ranking at former buffer boundaries (C2-TERM-1)", () => {
   const memoryFor = (id: string, scope: string, seq: number, text: string): Memory => ({
     id,
     scope,
@@ -403,7 +406,7 @@ describe("SQLite term-index scratch buffer growth (C2-TERM-1)", () => {
       const withoutAlpha = terms8.slice(1).join(" ");
       for (let i = 1; i <= 135; i++) {
         // Docs 1..128 fill floor(2048 / (2 * 8)) = 128 slots on term 0 ("alpha").
-        // Doc 129 triggers buffer growth and has higher term-0 frequency so it is #1 in rank().
+        // Doc 129 triggered buffer growth and has higher term-0 frequency so it is #1 in rank().
         // Docs 130..135 omit "alpha", giving term 0 higher IDF than terms 1..7 so losing it drops doc 129 past top 10.
         const text = i === 129 ? `alpha alpha ${query8}` : i < 129 ? query8 : withoutAlpha;
         const created = await api.note(null, { scope: SCOPE, text, provenance });
@@ -417,7 +420,7 @@ describe("SQLite term-index scratch buffer growth (C2-TERM-1)", () => {
     const expected8 = rank(query8, live8).slice(0, 10);
     expect(expected8[0]?.memory.id).toBe(bestId);
 
-    // Reopen a fresh handle so scratchCounts starts at 2,048 slots (as every CLI invocation does).
+    // Reopen a fresh handle as every CLI invocation does.
     const freshStore = openSqliteStore({ path: dbPath });
     try {
       const api = createRelembra({ store: freshStore, policy: () => owner });
@@ -454,7 +457,7 @@ describe("SQLite term-index scratch buffer growth (C2-TERM-1)", () => {
     }
   });
 
-  test("seeded fresh termIndex handles match rank() across multi-scope buffer growths", async () => {
+  test("seeded fresh termIndex handles match rank() across large multi-scope queries", async () => {
     const vocab = [
       "alpha",
       "beta",
@@ -495,7 +498,6 @@ describe("SQLite term-index scratch buffer growth (C2-TERM-1)", () => {
         }
         db.exec("COMMIT");
 
-        // Create a fresh termIndex instance so scratchCounts starts at 2,048 slots.
         const reader = termIndex(db);
         const parsed = parseQuery(query);
         const expected = rank(query, docs);
