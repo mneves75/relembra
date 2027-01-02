@@ -1,3 +1,12 @@
+# SQLite reads in 1.0.0-beta.24
+
+- Profiled the fixed 20,000-memory corpus on both runtimes. Moved document
+  lookups into SQLite and verified scores against the full scan.
+- Replayed the lost-count mutation at seed 2644874125. Both the fixed
+  boundary case and the generated multi-scope case caught it.
+- Passed the local [release check](docs/eval/release-1.0.0-beta.24.md).
+  The native Blood checks, hosted builds and publication are separate.
+
 # Runtime compatibility
 
 - Updated the checkout to the current remote main before branching.
