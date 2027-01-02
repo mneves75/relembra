@@ -1472,10 +1472,10 @@ function prepareStatements(db: ReturnType<typeof openDatabase>) {
   `,
   );
   const badMetadataPredicate = `
-    length(CAST(id AS BLOB)) = 0 OR length(CAST(id AS BLOB)) > 128
-    OR length(CAST(scope AS BLOB)) = 0 OR length(CAST(scope AS BLOB)) > 256
-    OR revision_number < 1 OR revision_number > 9007199254740991
-    OR revised_at < -8640000000000000 OR revised_at > 8640000000000000
+    octet_length(id) NOT BETWEEN 1 AND ${MAX_ID_BYTES}
+    OR octet_length(scope) NOT BETWEEN 1 AND ${MAX_SCOPE_BYTES}
+    OR revision_number NOT BETWEEN 1 AND 9007199254740991
+    OR revised_at NOT BETWEEN -8640000000000000 AND 8640000000000000
   `;
   const fetchBadMetadataByPositions = createPosBatchFetcher<{ readonly x: number }>(
     db,

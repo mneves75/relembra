@@ -5,6 +5,15 @@ Dated entries, newest first. Keep out secrets, local paths, private names and se
 the repository is public. Code and procedure live in their own files; this file holds only what
 those files cannot say: the mistake, the dead end, the thing that turned out to matter.
 
+## 2027-01-02: SQLite ranking
+
+The upper bound based on a one-token document admitted every candidate
+on the pinned 20k workload. Count rows crossing into JavaScript as well as
+time spent scoring. Deferring ID reads until the final heap saved some
+time on broad searches but cost extra queries for rare terms and ties.
+Keep the exact-match shortcut local to one spelling. Another spelling in
+the same query can still need that stem's full document frequency.
+
 ## 2026-12-30: cross-runtime acceptance
 
 The reference checkout can advance without changing the package version. Rebuild

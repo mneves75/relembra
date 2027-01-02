@@ -1,6 +1,6 @@
 # relembra storage format
 
-Status: event formats 1 and 2, SQLite schema version 6, Postgres schema version 4. Source version 1.0.0-beta.23.
+Status: event formats 1 and 2, SQLite schema version 6, Postgres schema version 4. Source version 1.0.0-beta.24.
 
 The optional Blood adapter uses the same tables, event bodies, scope rules and
 redaction markers. Changing adapters requires no export or format conversion.

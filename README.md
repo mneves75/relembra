@@ -25,7 +25,8 @@ and storage (an adapter). relembra enforces the rules:
 - **Measured.** An evaluation harness with leak, scope, retrieval and wake-coverage gates, plus
   controls that must fail. Results: [docs/eval/](docs/eval/).
 
-Source version: 1.0.0-beta.23, a beta ([changelog](CHANGELOG.md),
+Source version: 1.0.0-beta.24, a beta ([changelog](CHANGELOG.md),
+[local measurements](docs/eval/release-1.0.0-beta.24.md),
 [releases](https://github.com/mneves75/relembra/releases)). Release procedure:
 [docs/RELEASE.md](docs/RELEASE.md).
 Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -289,7 +290,7 @@ has a checksum and no attestation.
 
 Before replacing an installed executable, retain a backup and its hash. Verify installed bytes
 against the release checksum and export metadata from a disposable store
-(`relembra: "1.0.0-beta.23"`). `relembra --version` prints the version the binary was built as. The [release procedure](docs/RELEASE.md) covers isolated checks and
+(`relembra: "1.0.0-beta.24"`). `relembra --version` prints the version the binary was built as. The [release procedure](docs/RELEASE.md) covers isolated checks and
 rollback without opening a live memory store. After verification, `relembra init` prints the
 session hook and `relembra mcp-config` prints MCP client config JSON; `relembra doctor` inspects
 runtime, fenced git discovery, scope resolution, MCP defaults and read-only SQLite diagnostics.
